@@ -29,14 +29,16 @@ type ProcessBot struct {
 	timeout time.Duration
 
 	// stdout 只能由常驻 readLoop 一个 goroutine 读，保证帧对齐；
-	// Plan 只从 lines 收行。超时留下的迟到回复记在 late，下一帧先丢弃。
+	// Plan 只从 lines 收行。超时即终止进程，避免迟到回复乱序到达造成永久错位。
 	lines chan []byte
-	late  int
 	done  chan struct{}
 
 	mu     sync.Mutex
 	closed bool
 	errBuf []byte
+
+	// jobHandle 是 Windows Job Object 句柄（其他平台恒 0），用于整树清理。
+	jobHandle uintptr
 }
 
 // ProcessOptions 是子进程 bot 的启动参数。
@@ -73,13 +75,14 @@ func NewProcess(o ProcessOptions) (*ProcessBot, error) {
 	}
 
 	b := &ProcessBot{
-		name:    o.Name,
-		cmd:     cmd,
-		stdin:   stdin,
-		stdout:  bufio.NewReaderSize(stdout, 64*1024),
-		timeout: o.Timeout,
-		lines:   make(chan []byte, 8),
-		done:    make(chan struct{}),
+		name:      o.Name,
+		cmd:       cmd,
+		stdin:     stdin,
+		stdout:    bufio.NewReaderSize(stdout, 64*1024),
+		timeout:   o.Timeout,
+		lines:     make(chan []byte, 8),
+		done:      make(chan struct{}),
+		jobHandle: attachJob(cmd.Process.Pid),
 	}
 	go b.readLoop()
 
@@ -110,40 +113,31 @@ func (b *ProcessBot) Name() string { return b.name }
 
 // Plan 下发一帧 State，等一帧 Orders。
 //
-// 超时当作「这回合它没说话」，但进程留着，下一回合再试。
-// **超时后必须把这一帧的读操作收尾**，否则下一帧会读到上一帧的残留，
-// 造成命令永久错位一帧——比赛里这等于判错命令。
+// 超时即终止进程：协议无帧号，迟到回复可能乱序到达，留着进程无法把它和
+// 后续帧的回复区分开，会永久错位一帧。终止后 closed 兜底，本局后续回合
+// 按空命令处理（与 JS 参考实现同一策略）。
 func (b *ProcessBot) Plan(view *protocol.State) (*protocol.Orders, error) {
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
 		return emptyOrders(), nil
 	}
-	// 上一帧超时遗留的迟到回复：本帧先丢弃，避免命令错位一帧
-	late := b.late
-	b.late = 0
 	b.mu.Unlock()
 
 	line, err := protocol.EncodeLine(view)
 	if err != nil {
 		return emptyOrders(), err
 	}
-	if _, err := fmt.Fprintf(b.stdin, "%s\n", line); err != nil {
-		return emptyOrders(), nil // 进程刚死，EPIPE
+	if err := b.writeFrame(line); err != nil {
+		return emptyOrders(), nil // 进程刚死或写超时已被 kill
 	}
 
-	// R-8.3：单回合超时只作废该回合、进程保留，所以这里不 kill；
-	// 记下欠几个回复，下一帧先把这些迟到行丢掉，保证帧对齐。
 	timer := time.After(b.timeout)
 	for {
 		select {
 		case data, ok := <-b.lines:
 			if !ok {
 				return emptyOrders(), nil // 进程已退出
-			}
-			if late > 0 {
-				late--
-				continue
 			}
 			orders, err := protocol.DecodeOrders(data)
 			if err != nil {
@@ -152,10 +146,33 @@ func (b *ProcessBot) Plan(view *protocol.State) (*protocol.Orders, error) {
 			return orders, nil
 		case <-timer:
 			b.mu.Lock()
-			b.late += late + 1
+			b.closed = true
 			b.mu.Unlock()
+			b.killTree()
 			return emptyOrders(), nil
 		}
+	}
+}
+
+// writeFrame 把一帧 State 写进 bot 的 stdin，带超时保护。
+// bot 挂死不读 stdin 时管道缓冲会写满，裸写会永久阻塞、整局卡死；
+// 超时即 kill 进程树解除阻塞（写都写不进，说明 bot 已不可恢复）。
+func (b *ProcessBot) writeFrame(line []byte) error {
+	type result struct {
+		n   int
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		n, err := fmt.Fprintf(b.stdin, "%s\n", line)
+		ch <- result{n, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.err
+	case <-time.After(b.timeout):
+		b.killTree()
+		return errors.New("写 stdin 超时")
 	}
 }
 
@@ -192,9 +209,7 @@ func (b *ProcessBot) Close() error {
 	b.mu.Unlock()
 
 	_ = b.stdin.Close()
-	if b.cmd.Process != nil {
-		_ = b.cmd.Process.Kill()
-	}
+	b.killTree()
 	_ = b.cmd.Wait()
 	return nil
 }

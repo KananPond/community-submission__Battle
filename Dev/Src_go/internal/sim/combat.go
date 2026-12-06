@@ -61,7 +61,9 @@ func domainOf(u *Unit) string {
 	if u.HasForm() {
 		return "inf"
 	}
-	noArmor := u.Armor == nil
+	// 无装甲 = 三面装甲全缺。UAV 的 armor_mm 是 {front:null,...} 对象，
+	// 解析后非 nil 但三面全 nil，必须按无装甲处理，否则会被误判成车辆。
+	noArmor := u.Armor == nil || (u.Armor.Front == nil && u.Armor.Side == nil && u.Armor.Rear == nil)
 	noWeapons := len(u.Weapons) == 0
 	unarmored := containsStr(u.Special, "unarmored")
 	if noArmor && noWeapons && !unarmored && u.Class == "recon" {

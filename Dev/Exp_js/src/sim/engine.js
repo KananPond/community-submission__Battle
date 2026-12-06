@@ -331,6 +331,7 @@ function promotePending(engine) {
         break;
       case 'fire':
         u.active = order;
+        u.moveQueue = []; // R-3.0#2：开火即放弃本回合移动，清掉可能残留的路径
         break;
       default:
         u.active = order;
@@ -490,7 +491,8 @@ function phaseMovement(engine) {
   const MAX_STEPS = 12;
   for (let step = 0; step < MAX_STEPS; step += 1) {
     const movers = sortedUnits(engine).filter(
-      (u) => !u.destroyed && u.moveQueue.length > 0 && u.mp > 0 && u.cohesion !== 'rout',
+      // R-3.0#2 / R-3.2：开过火的单位本回合不能再移动（move-or-fire，不可绕过）
+      (u) => !u.destroyed && !u.firedThisTurn && u.moveQueue.length > 0 && u.mp > 0 && u.cohesion !== 'rout',
     );
     if (movers.length === 0) break;
 
@@ -1003,9 +1005,6 @@ function endOfTurn(engine) {
       pushEvent(engine, { type: 'recover', unit: u.id, to: 'formed' });
     }
 
-    u.movedThisTurn = false;
-    u.firedThisTurn = false;
-    u.owUsed = false;
   }
 
   // 烟幕消散
@@ -1014,7 +1013,14 @@ function endOfTurn(engine) {
     else engine.smoke.set(k, t - 1);
   }
 
+  // R-1.4.5：视野刷新依赖本回合的 movedThisTurn（移动暴露修正），
+  // 必须先刷视野再清回合标志，否则"移动"侦测档永远按静止算。
   refreshSight(engine);
+  for (const u of engine.units) {
+    u.movedThisTurn = false;
+    u.firedThisTurn = false;
+    u.owUsed = false;
+  }
   checkEarlyVictory(engine);
 }
 

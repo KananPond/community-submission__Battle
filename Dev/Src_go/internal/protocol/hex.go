@@ -142,8 +142,12 @@ func HexLine(a, b Pos) []Pos {
 }
 
 // cubeRound 把浮点 cube 坐标取整成最近的合法六角格。
+//
+// 取整必须用 floor(x+0.5)（半值向 +∞），与 JS 的 Math.round 逐位一致；
+// math.Round 是半值远离零，cube 的 r/s 常为负，平局时会取到不同的格，
+// 导致 LOS 与 JS 参考实现分叉（R-3.6 逐字节一致）。
 func cubeRound(q, r, s float64) Pos {
-	rq, rr, rs := math.Round(q), math.Round(r), math.Round(s)
+	rq, rr, rs := math.Floor(q+0.5), math.Floor(r+0.5), math.Floor(s+0.5)
 	dq, dr, ds := math.Abs(rq-q), math.Abs(rr-r), math.Abs(rs-s)
 	switch {
 	case dq > dr && dq > ds:

@@ -58,7 +58,10 @@ function isGuided(w) {
 export function domainOf(unit) {
   if (unit.form || unit.strength !== undefined) return 'inf';
   const cat = unit.cat ?? {};
-  const noArmor = cat.armor_mm === null || cat.armor_mm === undefined;
+  // 无装甲 = 三面装甲全缺。UAV 的 armor_mm 是 {front:null,...} 对象，
+  // 非 null 但三面全 null，必须按无装甲处理，否则会被误判成车辆。
+  const a = cat.armor_mm;
+  const noArmor = a == null || (a.front == null && a.side == null && a.rear == null);
   const noWeapons = (unit.weapons ?? []).length === 0;
   const unarmored = (cat.special ?? []).includes('unarmored');
   if (noArmor && noWeapons && !unarmored && cat.class === 'recon') return 'air';

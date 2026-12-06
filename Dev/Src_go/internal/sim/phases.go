@@ -88,6 +88,11 @@ func promotePending(e *Engine) {
 			act := order
 			u.Active = &act
 
+		case protocol.OrderFire:
+			act := order
+			u.Active = &act
+			u.MoveQueue = nil // R-3.0#2：开火即放弃本回合移动，清掉可能残留的路径
+
 		default:
 			act := order
 			u.Active = &act
@@ -283,7 +288,8 @@ func phaseMovement(e *Engine) {
 	for step := 0; step < maxMoveSteps; step++ {
 		movers := make([]*Unit, 0, len(e.Units))
 		for _, u := range sortedUnits(e) {
-			if len(u.MoveQueue) > 0 && u.MP > 0 && u.Cohesion != protocol.CohesionRout {
+			// R-3.0#2 / R-3.2：开过火的单位本回合不能再移动（move-or-fire，不可绕过）
+			if !u.FiredThisTurn && len(u.MoveQueue) > 0 && u.MP > 0 && u.Cohesion != protocol.CohesionRout {
 				movers = append(movers, u)
 			}
 		}
@@ -1008,9 +1014,6 @@ func endOfTurn(e *Engine) {
 			pushEvent(e, Event{"type": "recover", "unit": u.ID, "to": "formed"})
 		}
 
-		u.MovedThisTurn = false
-		u.FiredThisTurn = false
-		u.OWUsed = false
 	}
 
 	// 烟幕消散
@@ -1022,7 +1025,14 @@ func endOfTurn(e *Engine) {
 		}
 	}
 
+	// R-1.4.5：视野刷新依赖本回合的 MovedThisTurn（移动暴露修正），
+	// 必须先刷视野再清回合标志，否则"移动"侦测档永远按静止算。
 	RefreshSight(e)
+	for _, u := range e.Units {
+		u.MovedThisTurn = false
+		u.FiredThisTurn = false
+		u.OWUsed = false
+	}
 	checkEarlyVictory(e)
 }
 

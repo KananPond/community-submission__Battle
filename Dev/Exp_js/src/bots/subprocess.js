@@ -25,20 +25,19 @@ export function createSubprocessBot({ command, args = [], name = 'subprocess', t
   /** @type {((line:string)=>void)[]} */
   const waiters = [];
   let closed = false;
-  let stderr = '';
 
   rl.on('line', (line) => {
     const w = waiters.shift();
     if (w) w(line);
   });
-  child.on('exit', (code) => {
+  const onClose = () => {
     closed = true;
     for (const w of waiters.splice(0)) w(null);
-    if (code !== 0 && stderr) process.stderr.write(`[${name}] 退出码 ${code}\n${stderr}\n`);
-  });
-  child.stderr?.on('data', (b) => {
-    stderr += b.toString();
-    if (stderr.length > 4000) stderr = stderr.slice(-4000);
+  };
+  child.on('exit', onClose);
+  child.on('error', onClose);
+  child.stdin.on('error', () => {
+    /* 进程刚死，EPIPE：下一帧 closed 兜底 */
   });
 
   return {
@@ -53,8 +52,6 @@ export function createSubprocessBot({ command, args = [], name = 'subprocess', t
       }
 
       const text = await new Promise((resolve) => {
-        // 超时必须把这个 waiter 从队列里摘掉。否则它留在队首，下一行到达时
-        // 被它吃掉，真正的回合就永久错位一帧——比赛里这等于判错命令。
         const waiter = (l) => {
           clearTimeout(timer);
           resolve(l);
@@ -62,15 +59,21 @@ export function createSubprocessBot({ command, args = [], name = 'subprocess', t
         const timer = setTimeout(() => {
           const i = waiters.indexOf(waiter);
           if (i >= 0) waiters.splice(i, 1);
+          // 超时即终止进程。协议无帧号，迟到回复可能乱序到达，
+          // 留着进程无法把它和后续帧的回复区分开，会永久错位一帧；
+          // 终止后 closed 兜底，本局后续回合按空命令处理。
+          closed = true;
+          try {
+            child.kill();
+          } catch {
+            /* 已经退了 */
+          }
           resolve(null);
         }, timeoutMs);
         waiters.push(waiter);
       });
 
-      if (text === null) {
-        // 超时：本回合当它没说话。进程还留着，下一回合再试。
-        return { orders: [] };
-      }
+      if (text === null) return { orders: [] };
       try {
         return JSON.parse(text);
       } catch {
