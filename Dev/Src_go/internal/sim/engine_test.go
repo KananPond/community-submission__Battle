@@ -739,3 +739,197 @@ func (n *nullCommander) Close() error { return nil }
 func (n *nullCommander) Plan(*protocol.State) (*protocol.Orders, error) {
 	return emptyOrders(), nil
 }
+
+// ---------------------------------------------------------------------------
+// 缺陷回归测试
+// ---------------------------------------------------------------------------
+
+// R-3.3 第 5 步 / R-3.5.2：rout 单位连续低压制满 RoutRecoverTurns 后恢复 shaken。
+func TestRoutRecoversAfterLowSuppressionTurns(t *testing.T) {
+	m := flatMap(20, 20)
+	s := squadUnit("b-s", protocol.SideBlue, protocol.Pos{5, 5}, 6)
+	s.Cohesion = protocol.CohesionRout
+	s.Suppression = 0
+	s.CohesionTurn = 0
+	e := engineWith(m, []*Unit{s}, nil, 101)
+
+	for i := 0; i < Cohesion.RoutRecoverTurns; i++ {
+		phaseSuppression(e) // 第 5 步不应清零 RoutTurns
+		endOfTurn(e)
+		if i < Cohesion.RoutRecoverTurns-1 {
+			if got := e.ByID["b-s"].Cohesion; got != protocol.CohesionRout {
+				t.Fatalf("低压制第 %d 回合不应提前恢复，实际 %s", i+1, got)
+			}
+		}
+	}
+	if got := e.ByID["b-s"].Cohesion; got != protocol.CohesionShaken {
+		t.Fatalf("低压制满 %d 回合应恢复为 shaken，实际 %s", Cohesion.RoutRecoverTurns, got)
+	}
+}
+
+// R-2.3.2：0 人步兵按消灭处理，并计入对方毁伤当量。
+func TestZeroStrengthInfantryDestroyed(t *testing.T) {
+	m := flatMap(20, 20)
+	s := squadUnit("b-s", protocol.SideBlue, protocol.Pos{5, 5}, 6)
+	s.Strength = 0
+	e := engineWith(m, []*Unit{s}, nil, 103)
+	before := e.DefeatedEq[protocol.SideRed]
+
+	maybeBreakUp(e, e.ByID["b-s"])
+
+	u := e.ByID["b-s"]
+	if !u.Destroyed {
+		t.Fatal("0 人步兵应被消灭")
+	}
+	if e.DefeatedEq[protocol.SideRed] <= before {
+		t.Errorf("消灭后对方 DefeatedEq 应增加，前 %g 后 %g", before, e.DefeatedEq[protocol.SideRed])
+	}
+}
+
+// R-4.6：abort 撤销间瞄任务后，下达时扣掉的 HE 应原额返还。
+func TestAbortIndirectRefundsHE(t *testing.T) {
+	m := flatMap(30, 30)
+	arty := artyUnit("b-arty", protocol.SideBlue, protocol.Pos{5, 5})
+	hq := hqUnit("b-hq", protocol.SideBlue, protocol.Pos{5, 6})
+	red := squadUnit("r-s", protocol.SideRed, protocol.Pos{25, 25}, 6)
+	e := engineWith(m, []*Unit{arty, hq}, []*Unit{red}, 107)
+
+	target := protocol.Pos{5, 20}
+	rounds := 4
+	step(e, &protocol.Orders{Orders: []protocol.Order{{
+		ID: "m1", Unit: "b-arty", Type: protocol.OrderIndirectFire, TargetPos: &target, Rounds: &rounds,
+	}}}, nil)
+	if got := e.ByID["b-arty"].Ammo[protocol.AmmoHE]; got != 20 {
+		t.Fatalf("下达应扣 4 发，剩余 20，实际 %d", got)
+	}
+	if len(e.Missions) != 1 {
+		t.Fatalf("应有 1 个待落点任务，实际 %d", len(e.Missions))
+	}
+
+	step(e, &protocol.Orders{Orders: []protocol.Order{{
+		Unit: "b-arty", Type: protocol.OrderAbort, OrderID: "m1",
+	}}}, nil)
+
+	if got := e.ByID["b-arty"].Ammo[protocol.AmmoHE]; got != 24 {
+		t.Errorf("abort 应返还 4 发，剩余应为 24，实际 %d", got)
+	}
+	if len(e.Missions) != 0 {
+		t.Errorf("abort 后不应留下任务，实际 %d", len(e.Missions))
+	}
+}
+
+// R-7.2：恰在阶段边界提前结束，该阶段已结算，不再重复补分。
+func TestStageBoundaryFinishScoresOnce(t *testing.T) {
+	oldStages, oldTurns := Schedule.Stages, Schedule.TurnsPerStage
+	Schedule.Stages, Schedule.TurnsPerStage = 3, 1
+	defer func() { Schedule.Stages, Schedule.TurnsPerStage = oldStages, oldTurns }()
+
+	m := flatMap(20, 20)
+	blue := squadUnit("b-s", protocol.SideBlue, protocol.Pos{5, 5}, 6)
+	e := engineWith(m, []*Unit{blue}, nil, 109)
+
+	res, err := RunMatch(MatchInput{Engine: e, Blue: newNullCommander(), Red: newNullCommander()})
+	if err != nil {
+		t.Fatalf("对局失败：%v", err)
+	}
+	if !res.Finished {
+		t.Fatal("一方无单位，应提前结束")
+	}
+	if len(res.Stages) != 1 {
+		t.Fatalf("恰在阶段边界结束不应重复计分，阶段数应为 1，实际 %d", len(res.Stages))
+	}
+}
+
+// 间瞄在压制相位之后结算：减员到 4/3 人时必须补做 R-2.3.2，ViewFor 的 State 才合法。
+func TestIndirectCasualtyViewStateValid(t *testing.T) {
+	oldScatter, oldPk := Indirect.Scatter, Indirect.RoundPk
+	Indirect.Scatter, Indirect.RoundPk = 0, 1 // 固定落点、必中，隔离随机性
+	defer func() { Indirect.Scatter, Indirect.RoundPk = oldScatter, oldPk }()
+
+	m := flatMap(20, 20)
+	s := squadUnit("b-s", protocol.SideBlue, protocol.Pos{5, 5}, 6)
+	e := engineWith(m, []*Unit{s}, nil, 113)
+	e.Missions = []*Mission{{
+		ID: "m1", OrderID: "m1", Side: protocol.SideRed, Shooter: "r-arty",
+		Weapon: Weapon{ID: "w_how", Kind: "howitzer", Caliber: "155mm", RangeM: 30000},
+		Rounds: 10, Target: protocol.Pos{5, 5}, ArriveTurn: e.Turn, Kind: "indirect",
+	}}
+
+	phaseIndirect(e)
+
+	u := e.ByID["b-s"]
+	if u.Destroyed {
+		t.Fatal("6 人班不应被一次间瞄直接消灭")
+	}
+	if u.Strength > 4 {
+		t.Fatalf("间瞄应造成减员（剩 3~4 人），实际剩 %d", u.Strength)
+	}
+	if u.Form == protocol.FormSquad {
+		t.Fatalf("4/3 人不应仍是班（R-2.3.2），实际 form=%s strength=%d", u.Form, u.Strength)
+	}
+	if v := e.ViewFor(protocol.SideBlue); !protocol.ValidateState(v, e.Map.Grid).OK {
+		t.Fatalf("间瞄减员后 State 应合法：%v", protocol.ValidateState(v, e.Map.Grid).Errors)
+	}
+}
+
+// R-2.3.4：降级时 formed → shaken、解除隐蔽；rout 保持 rout。
+func TestBreakUpInheritsShakenAndReveals(t *testing.T) {
+	m := flatMap(20, 20)
+
+	// formed 3 人班 → 3 人组
+	s := squadUnit("b-s", protocol.SideBlue, protocol.Pos{5, 5}, 3)
+	s.Cohesion = protocol.CohesionFormed
+	s.Concealed = true
+	e := engineWith(m, []*Unit{s}, nil, 127)
+	maybeBreakUp(e, e.ByID["b-s"])
+	u := e.ByID["b-s"]
+	if u.Form != protocol.FormTeam || u.Strength != 3 {
+		t.Fatalf("3 人班应降为 3 人组，实际 form=%s strength=%d", u.Form, u.Strength)
+	}
+	if u.Cohesion != protocol.CohesionShaken {
+		t.Errorf("formed 降级应转 shaken，实际 %s", u.Cohesion)
+	}
+	if u.Concealed {
+		t.Error("降级后应解除隐蔽")
+	}
+
+	// rout 3 人班 → 3 人组，凝聚力保持 rout
+	r := squadUnit("b-r", protocol.SideBlue, protocol.Pos{6, 6}, 3)
+	r.Cohesion = protocol.CohesionRout
+	r.Concealed = true
+	e2 := engineWith(m, []*Unit{r}, nil, 131)
+	maybeBreakUp(e2, e2.ByID["b-r"])
+	u2 := e2.ByID["b-r"]
+	if u2.Form != protocol.FormTeam {
+		t.Fatalf("rout 3 人班也应降为 3 人组，实际 form=%s", u2.Form)
+	}
+	if u2.Cohesion != protocol.CohesionRout {
+		t.Errorf("rout 降级应保持 rout，实际 %s", u2.Cohesion)
+	}
+	if u2.Concealed {
+		t.Error("rout 降级后应解除隐蔽")
+	}
+}
+
+// R-3.5.2：营部被毁后，全营 C2 延迟 +1。
+func TestBattalionLostAddsDelay(t *testing.T) {
+	m := flatMap(30, 30)
+	order := protocol.Order{Type: protocol.OrderPosture, Value: protocol.PostureCombat}
+
+	withHQ := engineWith(m, []*Unit{
+		hqUnit("b-hq", protocol.SideBlue, protocol.Pos{5, 5}),
+		squadUnit("b-s", protocol.SideBlue, protocol.Pos{5, 6}, 6),
+	}, nil, 137)
+	withHQ.Turn = 2 // 跳过部署帧例外
+
+	noHQ := engineWith(m, []*Unit{
+		squadUnit("b-s", protocol.SideBlue, protocol.Pos{5, 6}, 6),
+	}, nil, 139)
+	noHQ.Turn = 2
+
+	dWith := OrderDelay(withHQ, withHQ.ByID["b-s"], order)
+	dWithout := OrderDelay(noHQ, noHQ.ByID["b-s"], order)
+	if dWithout != dWith+1 {
+		t.Fatalf("无营部应多 1 回合延迟：有营部 %d，无营部 %d", dWith, dWithout)
+	}
+}

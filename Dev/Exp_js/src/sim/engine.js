@@ -200,7 +200,15 @@ export function orderDelay(engine, unit, order) {
   if ((unit.suppression ?? 0) >= C2.suppressedAt) d += C2.suppressedPenalty;
   if (unit.cohesion === 'shaken') d += C2.shakenPenalty;
   if ((unit.k ?? 1) < C2.lowKAt) d += C2.lowKPenalty;
+  if (battalionLost(engine, unit.side)) d += C2.battalionLostPenalty; // R-3.5.2：营部被毁全营 +1
   return clampInt(d, 0, C2.maxDelay);
+}
+
+/** 本方是否已经没有存活的营部（R-3.5.2）。 */
+function battalionLost(engine, side) {
+  return !engine.units.some(
+    (u) => !u.destroyed && u.side === side && (u.kind ?? '').includes('battalion_hq'),
+  );
 }
 
 function sameOrder(a, b) {
@@ -283,9 +291,22 @@ function promotePending(engine) {
         queueMission(engine, u, order, 'air');
         break;
       case 'abort': {
-        const before = engine.missions.length;
-        engine.missions = engine.missions.filter((m) => m.order_id !== order.order_id);
-        pushEvent(engine, { type: 'abort', unit: u.id, cancelled: before - engine.missions.length });
+        // R-4.6：撤销未结算的间瞄任务要返还已出库的 HE；空袭耗的是架次，不返弹药
+        const kept = [];
+        let cancelled = 0;
+        for (const m of engine.missions) {
+          if (m.order_id !== order.order_id) {
+            kept.push(m);
+            continue;
+          }
+          cancelled += 1;
+          if (m.kind !== 'air') {
+            const shooter = engine.byId.get(m.shooter);
+            if (shooter) shooter.ammo.he = (shooter.ammo.he ?? 0) + m.rounds;
+          }
+        }
+        engine.missions = kept;
+        pushEvent(engine, { type: 'abort', unit: u.id, cancelled });
         break;
       }
       case 'posture':
@@ -661,12 +682,11 @@ function phaseSuppression(engine) {
     maybeBreakUp(engine, u);
   }
 
-  // 第 5 步：溃散后撤
+  // 第 5 步：溃散后撤（R-3.3 / R-3.5.2：这里只后撤，不清零 routTurns，恢复在回合末判定）
   for (const u of sortedUnits(engine)) {
     if (u.destroyed || u.cohesion !== 'rout') continue;
     const back = retreatStep(engine, u);
     if (back) u.pos = back;
-    u.routTurns = 0;
   }
 
   // 目标点控制（R-1.3：压制相位之后结算）
@@ -700,6 +720,11 @@ function applyCqb(engine, hex, res) {
  */
 function maybeBreakUp(engine, u) {
   const n = u.strength ?? 0;
+  if (n <= 0) {
+    // R-2.3.2：0 人步兵已经不是单位，直接判歼灭
+    killUnit(engine, u, other(u.side));
+    return;
+  }
   if (n >= 5) return;
 
   if (n === 4 && u.form === 'squad') {
@@ -710,6 +735,7 @@ function maybeBreakUp(engine, u) {
     u.form = 'team';
     u.parent = u.id;
     u.strength = 3;
+    demoteCohesion(engine, u);
     pushEvent(engine, { type: 'reform', unit: u.id, form: 'team', strength: 3 });
     return;
   }
@@ -717,15 +743,31 @@ function maybeBreakUp(engine, u) {
     u.form = 'team';
     u.parent = u.id;
     u.strength = 2;
+    demoteCohesion(engine, u);
     pushEvent(engine, { type: 'reform', unit: u.id, form: 'team', strength: 2 });
     return;
   }
-  if (n <= 1 && u.form !== 'straggler') {
+  if (n === 1 && u.form !== 'straggler') {
     u.form = 'straggler';
     u.parent = u.id;
     u.strength = 1;
+    demoteCohesion(engine, u);
     pushEvent(engine, { type: 'reform', unit: u.id, form: 'straggler', strength: 1 });
   }
+}
+
+/**
+ * 降级后的凝聚力与隐蔽（R-2.3.4）。
+ *
+ * 只有 formed 才会降为 shaken；已经是 rout/shaken 的不再往下掉。
+ * 无论原状态如何，降级都解除隐蔽——散开的小组不可能还藏着。
+ */
+function demoteCohesion(engine, u) {
+  if (u.cohesion === 'formed') {
+    u.cohesion = 'shaken';
+    u.cohesionTurn = engine.turn;
+  }
+  u.concealed = false;
 }
 
 /** 4 人班拆成两个 2 人小组（R-2.3.2 / R-2.3.3 / R-2.3.5）。 */
@@ -738,9 +780,7 @@ function splitSquad(engine, u) {
   u.parent = u.id;
   u.strength = 2;
   u.ammo = { ...u.ammo, small_arms: a };
-  u.concealed = false;
-  u.cohesion = 'shaken'; // R-2.3.4：一律 shaken
-  u.cohesionTurn = engine.turn;
+  demoteCohesion(engine, u); // R-2.3.4：只有 formed 转 shaken，rout 保持 rout；同时解除隐蔽
 
   const twin = {
     ...u,
@@ -909,6 +949,14 @@ function phaseIndirect(engine) {
       if (r.killed) killUnit(engine, u, friendly ? m.side : other(m.side));
     }
   }
+
+  // 间瞄在压制相位之后结算，补做一次 R-2.3.2 判定，避免下一帧 State 出现 squad 3 人这类非法组合。
+  if (due.length > 0) {
+    for (const u of sortedUnits(engine)) {
+      if (domainOf(u) !== 'inf') continue;
+      maybeBreakUp(engine, u);
+    }
+  }
 }
 
 /** 散布（R-3.4「落点散布」）。 */
@@ -938,15 +986,15 @@ function endOfTurn(engine) {
     if (u.destroyed) continue;
 
     if (u.cohesion === 'rout') {
-      u.routTurns = (u.routTurns ?? 0) + 1;
-      if (
-        u.suppression < SUPPRESSION.recoverBelow &&
-        u.routTurns >= COHESION.routRecoverTurns &&
-        u.cohesionTurn !== engine.turn
-      ) {
-        u.cohesion = 'shaken';
-        u.cohesionTurn = engine.turn;
-        pushEvent(engine, { type: 'recover', unit: u.id, to: 'shaken' });
+      if ((u.suppression ?? 0) >= SUPPRESSION.recoverBelow) {
+        u.routTurns = 0; // 压制没降下来，恢复计数清零
+      } else {
+        u.routTurns = (u.routTurns ?? 0) + 1;
+        if (u.routTurns >= COHESION.routRecoverTurns && u.cohesionTurn !== engine.turn) {
+          u.cohesion = 'shaken';
+          u.cohesionTurn = engine.turn;
+          pushEvent(engine, { type: 'recover', unit: u.id, to: 'shaken' });
+        }
       }
     } else if (u.cohesion === 'shaken' && u.suppression < SUPPRESSION.recoverBelow && u.cohesionTurn !== engine.turn) {
       // 当回合刚被打散的班组不能立刻恢复——刚散就重组，等于没散

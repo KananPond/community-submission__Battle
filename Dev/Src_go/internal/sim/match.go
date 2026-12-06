@@ -155,8 +155,10 @@ func RunMatch(in MatchInput) (*MatchResult, error) {
 		}
 	}
 
-	// 没打满 3 阶段就结束（提前判胜）：补一个即时结算，比分照记
-	if len(stages) == 0 || (e.Finished && stageIndex < Schedule.Stages) {
+	// 没打满 3 阶段就结束（提前判胜）：补一个即时结算，比分照记。
+	// 恰在阶段边界结束时该阶段已结算（stageIndex 已自增），不再重复补分（R-7.2）。
+	if len(stages) == 0 || (e.Finished && stageIndex < Schedule.Stages &&
+		e.Resolved > stageIndex*Schedule.TurnsPerStage) {
 		score := ScoreStage(e, stageIndex, stageStartKills, stageRouts, e.Finished)
 		stages = append(stages, score)
 		totals.Blue += score.Total.Blue

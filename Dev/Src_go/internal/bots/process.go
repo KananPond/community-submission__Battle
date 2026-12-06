@@ -28,6 +28,12 @@ type ProcessBot struct {
 	stdout  *bufio.Reader
 	timeout time.Duration
 
+	// stdout 只能由常驻 readLoop 一个 goroutine 读，保证帧对齐；
+	// Plan 只从 lines 收行。超时留下的迟到回复记在 late，下一帧先丢弃。
+	lines chan []byte
+	late  int
+	done  chan struct{}
+
 	mu     sync.Mutex
 	closed bool
 	errBuf []byte
@@ -72,7 +78,10 @@ func NewProcess(o ProcessOptions) (*ProcessBot, error) {
 		stdin:   stdin,
 		stdout:  bufio.NewReaderSize(stdout, 64*1024),
 		timeout: o.Timeout,
+		lines:   make(chan []byte, 8),
+		done:    make(chan struct{}),
 	}
+	go b.readLoop()
 
 	// 收走 stderr，避免管道写满把 bot 卡死
 	go func() {
@@ -110,6 +119,9 @@ func (b *ProcessBot) Plan(view *protocol.State) (*protocol.Orders, error) {
 		b.mu.Unlock()
 		return emptyOrders(), nil
 	}
+	// 上一帧超时遗留的迟到回复：本帧先丢弃，避免命令错位一帧
+	late := b.late
+	b.late = 0
 	b.mu.Unlock()
 
 	line, err := protocol.EncodeLine(view)
@@ -120,34 +132,51 @@ func (b *ProcessBot) Plan(view *protocol.State) (*protocol.Orders, error) {
 		return emptyOrders(), nil // 进程刚死，EPIPE
 	}
 
-	type readResult struct {
-		data []byte
-		err  error
+	// R-8.3：单回合超时只作废该回合、进程保留，所以这里不 kill；
+	// 记下欠几个回复，下一帧先把这些迟到行丢掉，保证帧对齐。
+	timer := time.After(b.timeout)
+	for {
+		select {
+		case data, ok := <-b.lines:
+			if !ok {
+				return emptyOrders(), nil // 进程已退出
+			}
+			if late > 0 {
+				late--
+				continue
+			}
+			orders, err := protocol.DecodeOrders(data)
+			if err != nil {
+				return emptyOrders(), nil
+			}
+			return orders, nil
+		case <-timer:
+			b.mu.Lock()
+			b.late += late + 1
+			b.mu.Unlock()
+			return emptyOrders(), nil
+		}
 	}
-	ch := make(chan readResult, 1)
-	go func() {
-		buf, err := b.stdout.ReadBytes('\n')
-		ch <- readResult{data: buf, err: err}
-	}()
+}
 
-	select {
-	case r := <-ch:
-		if r.err != nil && len(r.data) == 0 {
-			return emptyOrders(), nil
+// readLoop 是**唯一**的 stdout 读者：把每行送进 lines，进程退出或 IO 出错则关闭 lines。
+func (b *ProcessBot) readLoop() {
+	for {
+		select {
+		case <-b.done:
+			return
+		default:
 		}
-		orders, err := protocol.DecodeOrders(r.data)
+		line, err := b.stdout.ReadBytes('\n')
 		if err != nil {
-			return emptyOrders(), nil
+			close(b.lines)
+			return
 		}
-		return orders, nil
-	case <-time.After(b.timeout):
-		// 读 goroutine 还挂在 ReadBytes 上，但下一次会先拿到这一帧迟到的回复——
-		// 这里把迟到的回复丢弃，保证帧对齐。
-		go func() {
-			r := <-ch
-			_ = r
-		}()
-		return emptyOrders(), nil
+		select {
+		case b.lines <- line:
+		case <-b.done:
+			return
+		}
 	}
 }
 
@@ -159,6 +188,7 @@ func (b *ProcessBot) Close() error {
 		return nil
 	}
 	b.closed = true
+	close(b.done)
 	b.mu.Unlock()
 
 	_ = b.stdin.Close()

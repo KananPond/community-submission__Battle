@@ -71,7 +71,11 @@ export async function runMatch({ engine, blue, red, maxTurns = SCHEDULE.stages *
   }
 
   // 没打满 3 阶段就结束（提前判胜）：补一个即时结算，比分照记
-  if (stages.length === 0 || (engine.finished && stageIndex < SCHEDULE.stages)) {
+  // 恰在阶段边界结束时该阶段已结算，不再重复补分。
+  if (
+    stages.length === 0 ||
+    (engine.finished && stageIndex < SCHEDULE.stages && engine.resolved > stageIndex * SCHEDULE.turnsPerStage)
+  ) {
     const score = scoreStage({
       engine,
       stageIndex,

@@ -10,10 +10,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createMap, hasLos, findPath, inSector, bearing, hexLine } from '../src/sim/map.js';
-import { createEngine, submitOrders, resolveTurn, viewFor, refreshSight } from '../src/sim/engine.js';
+import { createEngine, submitOrders, resolveTurn, viewFor, refreshSight, orderDelay } from '../src/sim/engine.js';
 import { resolveDirectShot, domainOf, penetrationChance, armorFace } from '../src/sim/combat.js';
 import { createScenario } from '../src/sim/scenario.js';
 import { runMatch } from '../src/sim/match.js';
+import { SCHEDULE } from '../src/sim/tuning.js';
 import { createSimpleBot } from '../src/bots/simple.js';
 import { validateState } from '../src/protocol/state.js';
 import { makeRng } from '../src/sim/rng.js';
@@ -605,4 +606,171 @@ test('端到端：三张不同地图都能跑起来（地形数据没有把引�
     });
     assert.equal(res.turns, 6, `${mapId} 应该正常跑完 6 回合`);
   }
+});
+
+// ---------------------------------------------------------------------------
+// 回归：与 Go 版同源的已确认缺陷
+// ---------------------------------------------------------------------------
+
+function arty(id) {
+  return {
+    id,
+    side: 'blue',
+    kind: 'test_arty',
+    cat: { ...TANK_CAT, class: 'support', sensor: 'optic' },
+    pos: [5, 5],
+    weapons: [{ id: 'w-h', kind: 'howitzer', range_m: 30000, pen_mm: null, caliber: '155mm', count: 1 }],
+    ammo: { he: 60 },
+    co: null,
+  };
+}
+
+test('R-3.3 / R-3.5.2：rout 单位低压制 3 回合后恢复为 shaken', () => {
+  const map = flatMap();
+  const routUnit = squad({ id: 'b-rout', side: 'blue', pos: [5, 5] });
+  // 保留一个非 rout 的己方单位，避免触发 R-7.3 全营崩溃提前判负
+  const keeper = squad({ id: 'b-keep', side: 'blue', pos: [5, 9] });
+  const engine = engineWith(map, [routUnit, keeper], [squad({ id: 'r-s', side: 'red', pos: [5, 25] })], 43);
+
+  const u = engine.byId.get('b-rout');
+  u.cohesion = 'rout';
+  u.routTurns = 0;
+  u.cohesionTurn = 0;
+  u.suppression = 0;
+
+  resolveTurn(engine);
+  assert.equal(u.cohesion, 'rout', '第 1 回合不该恢复');
+  resolveTurn(engine);
+  assert.equal(u.cohesion, 'rout', '第 2 回合仍不够');
+  const res = resolveTurn(engine);
+  assert.equal(u.cohesion, 'shaken', '连续 3 回合低压制应恢复为 shaken');
+  assert.ok(res.events.some((e) => e.type === 'recover' && e.unit === 'b-rout'), '应发出 recover 事件');
+});
+
+test('R-2.3.2：Strength=0 的步兵在压制相位被消灭', () => {
+  const map = flatMap();
+  const doomed = squad({ id: 'b-s', side: 'blue', pos: [5, 5], strength: 0 });
+  const engine = engineWith(map, [doomed], [squad({ id: 'r-s', side: 'red', pos: [5, 25] })], 47);
+
+  resolveTurn(engine);
+  assert.equal(engine.byId.get('b-s').destroyed, true, '0 人步兵应被消灭');
+  assert.ok(engine.defeatedEq.red > 0, '消灭当量应计入对方战果');
+});
+
+test('R-4.6：abort 撤销间瞄任务后返还 HE', () => {
+  const map = flatMap();
+  const engine = engineWith(
+    map,
+    [arty('b-arty'), hq({ id: 'b-hq', side: 'blue', pos: [5, 5] })],
+    [squad({ id: 'r-s', side: 'red', pos: [5, 20] })],
+    53,
+  );
+  resolveTurn(engine); // 第 1 回合部署帧
+
+  step(engine, { orders: [{ id: 'q1', unit: 'b-arty', type: 'indirect_fire', target_pos: [5, 20], rounds: 4 }] });
+  assert.equal(engine.byId.get('b-arty').ammo.he, 56, '下达时出库扣除');
+  assert.equal(engine.missions.length, 1);
+
+  const res = step(engine, { orders: [{ unit: 'b-arty', type: 'abort', order_id: 'q1' }] });
+  assert.equal(engine.byId.get('b-arty').ammo.he, 60, 'abort 应返还 4 发 HE');
+  assert.equal(engine.missions.length, 0, '任务已撤销');
+  assert.ok(res.events.some((e) => e.type === 'abort' && e.cancelled === 1));
+  assert.ok(!res.events.some((e) => e.type === 'impact'), '撤销后不该再落点');
+});
+
+test('R-7.2：恰在阶段边界提前结束不重复计分', async () => {
+  const saved = { stages: SCHEDULE.stages, turnsPerStage: SCHEDULE.turnsPerStage };
+  SCHEDULE.stages = 3;
+  SCHEDULE.turnsPerStage = 1;
+  try {
+    const map = flatMap();
+    // 红方为空：第 1 回合结束即判胜，恰好落在阶段边界
+    const engine = engineWith(map, [squad({ id: 'b-s', side: 'blue', pos: [5, 5] })], [], 59);
+    const res = await runMatch({
+      engine,
+      blue: { name: 'b', plan: () => ({ orders: [] }) },
+      red: { name: 'r', plan: () => ({ orders: [] }) },
+    });
+    assert.equal(res.turns, 1);
+    assert.equal(res.stages.length, 1, '阶段边界结束不应重复补分');
+  } finally {
+    SCHEDULE.stages = saved.stages;
+    SCHEDULE.turnsPerStage = saved.turnsPerStage;
+  }
+});
+
+test('间瞄减员后 State 仍然合法（补做解体判定）', () => {
+  const map = flatMap();
+  const engine = engineWith(
+    map,
+    [arty('b-a1'), arty('b-a2'), hq({ id: 'b-hq', side: 'blue', pos: [5, 5] })],
+    [squad({ id: 'r-s', side: 'red', pos: [5, 20] })],
+    61,
+  );
+  resolveTurn(engine); // 第 1 回合部署帧
+
+  step(engine, {
+    orders: [
+      { id: 'i1', unit: 'b-a1', type: 'indirect_fire', target_pos: [5, 20], rounds: 50 },
+      { id: 'i2', unit: 'b-a2', type: 'indirect_fire', target_pos: [5, 20], rounds: 50 },
+    ],
+  });
+  const res = step(engine, {});
+
+  const red = engine.byId.get('r-s');
+  assert.ok(res.events.some((e) => e.type === 'impact'), '应有间瞄落点');
+  assert.ok(red.destroyed || red.strength <= 4, `间瞄应造成减员，实际 ${red.strength}`);
+
+  const v = viewFor(engine, 'red');
+  const check = validateState(v, { grid: map.grid });
+  assert.equal(check.ok, true, JSON.stringify(check.errors.slice(0, 3)));
+});
+
+test('R-2.3.4：步兵降级只把 formed 转 shaken；rout 保持 rout；一律解除隐蔽', () => {
+  const map = flatMap();
+  const formed = squad({ id: 'b-f', side: 'blue', pos: [5, 5], strength: 3 });
+  const routUnit = squad({ id: 'b-r', side: 'blue', pos: [5, 9], strength: 3 });
+  const engine = engineWith(map, [formed, routUnit], [squad({ id: 'r-s', side: 'red', pos: [5, 25] })], 67);
+
+  engine.byId.get('b-f').concealed = true;
+  const r = engine.byId.get('b-r');
+  r.cohesion = 'rout';
+  r.concealed = true;
+  r.cohesionTurn = 0;
+
+  resolveTurn(engine);
+
+  const f = engine.byId.get('b-f');
+  assert.equal(f.form, 'team');
+  assert.equal(f.cohesion, 'shaken', 'formed 降级后应为 shaken');
+  assert.equal(f.concealed, false, '降级应解除隐蔽');
+
+  const rr = engine.byId.get('b-r');
+  assert.equal(rr.form, 'team');
+  assert.equal(rr.cohesion, 'rout', 'rout 降级不改变凝聚力');
+  assert.equal(rr.concealed, false, '降级应解除隐蔽');
+});
+
+test('R-3.5.2：无营部时 orderDelay 比有营部多 1', () => {
+  const map = flatMap();
+  const withHq = engineWith(
+    map,
+    [squad({ id: 'b-s', side: 'blue', pos: [5, 5] }), hq({ id: 'b-hq', side: 'blue', pos: [5, 5] })],
+    [squad({ id: 'r-s', side: 'red', pos: [5, 25] })],
+    71,
+  );
+  const withoutHq = engineWith(
+    map,
+    [squad({ id: 'b-s', side: 'blue', pos: [5, 5] })],
+    [squad({ id: 'r-s', side: 'red', pos: [5, 25] })],
+    71,
+  );
+  withHq.turn = 2; // 跳过部署帧例外
+  withoutHq.turn = 2;
+
+  const a = orderDelay(withHq, withHq.byId.get('b-s'), { type: 'move' });
+  const b = orderDelay(withoutHq, withoutHq.byId.get('b-s'), { type: 'move' });
+  assert.equal(a, 0);
+  assert.equal(b, 1);
+  assert.equal(b - a, 1, '营部被毁/不存在应额外 +1');
 });

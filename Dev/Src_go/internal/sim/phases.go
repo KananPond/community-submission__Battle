@@ -54,6 +54,13 @@ func promotePending(e *Engine) {
 			for _, m := range e.Missions {
 				if m.OrderID != order.OrderID {
 					kept = append(kept, m)
+					continue
+				}
+				// R-4.6：间瞄下达时已出库扣弹，abort 成功则原额返还；空袭不占本单位弹药
+				if m.Kind != "air" {
+					if shooter, ok := e.ByID[m.Shooter]; ok {
+						shooter.Ammo[protocol.AmmoHE] += m.Rounds
+					}
 				}
 			}
 			e.Missions = kept
@@ -552,7 +559,8 @@ func phaseSuppression(e *Engine) {
 		maybeBreakUp(e, u)
 	}
 
-	// 第 5 步：溃散后撤
+	// 第 5 步：溃散后撤。恢复计数只在回合末维护（R-3.3 第 5 步 / R-3.5.2），
+	// 这里清零会让 rout 单位永远攒不满 RoutRecoverTurns。
 	for _, u := range sortedUnits(e) {
 		if u.Cohesion != protocol.CohesionRout {
 			continue
@@ -560,7 +568,6 @@ func phaseSuppression(e *Engine) {
 		if back, ok := retreatStep(e, u); ok {
 			u.Pos = back
 		}
-		u.RoutTurns = 0
 	}
 
 	// 目标点控制（R-1.3：压制相位之后结算）
@@ -607,8 +614,21 @@ func applyCQB(e *Engine, pos protocol.Pos, res CQBOutcome) {
 // 所以 5 人仍是班。这一点以前在文档里是缺口，引擎里明确处理。
 func maybeBreakUp(e *Engine, u *Unit) {
 	n := u.Strength
+	// R-2.3.2：0 人即消灭
+	if n <= 0 {
+		killUnit(e, u, other(u.Side))
+		return
+	}
 	if n >= 5 {
 		return
+	}
+	// R-2.3.4：降级时 formed 一律转 shaken，rout/shaken 保持原状态；隐蔽立即解除
+	demote := func() {
+		if u.Cohesion == protocol.CohesionFormed {
+			u.Cohesion = protocol.CohesionShaken
+			u.CohesionTurn = e.Turn
+		}
+		u.Concealed = false
 	}
 	switch {
 	case n == 4 && u.Form == protocol.FormSquad:
@@ -617,16 +637,19 @@ func maybeBreakUp(e *Engine, u *Unit) {
 		u.Form = protocol.FormTeam
 		u.Parent = u.ID
 		u.Strength = 3
+		demote()
 		pushEvent(e, Event{"type": "reform", "unit": u.ID, "form": "team", "strength": 3})
 	case n == 2 && u.Form == protocol.FormSquad:
 		u.Form = protocol.FormTeam
 		u.Parent = u.ID
 		u.Strength = 2
+		demote()
 		pushEvent(e, Event{"type": "reform", "unit": u.ID, "form": "team", "strength": 2})
-	case n <= 1 && u.Form != protocol.FormStraggler:
+	case n == 1 && u.Form != protocol.FormStraggler:
 		u.Form = protocol.FormStraggler
 		u.Parent = u.ID
 		u.Strength = 1
+		demote()
 		pushEvent(e, Event{"type": "reform", "unit": u.ID, "form": "straggler", "strength": 1})
 	}
 }
@@ -642,8 +665,11 @@ func splitSquad(e *Engine, u *Unit) {
 	u.Strength = 2
 	u.Ammo[protocol.AmmoSmallArms] = a
 	u.Concealed = false
-	u.Cohesion = protocol.CohesionShaken // R-2.3.4：一律 shaken
-	u.CohesionTurn = e.Turn
+	// R-2.3.4：只有 formed 才转 shaken，rout 保持 rout
+	if u.Cohesion == protocol.CohesionFormed {
+		u.Cohesion = protocol.CohesionShaken
+		u.CohesionTurn = e.Turn
+	}
 
 	twin := u.clone()
 	twin.ID = u.ID + "b"
@@ -911,6 +937,16 @@ func phaseIndirect(e *Engine) {
 			}
 		}
 	}
+
+	// 间瞄在压制相位之后结算，补做一次 R-2.3.2 判定，避免下一帧 State 出现 squad 3 人这类非法组合。
+	if len(due) > 0 {
+		for _, u := range sortedUnits(e) {
+			if domainOf(u) != "inf" {
+				continue
+			}
+			maybeBreakUp(e, u)
+		}
+	}
 }
 
 // scatter 处理落点散布（R-3.4）。
@@ -953,13 +989,16 @@ func guideBonus(e *Engine, m *Mission) float64 {
 func endOfTurn(e *Engine) {
 	for _, u := range sortedUnits(e) {
 		if u.Cohesion == protocol.CohesionRout {
-			u.RoutTurns++
-			if u.Suppression < Suppression.RecoverBelow &&
-				u.RoutTurns >= Cohesion.RoutRecoverTurns &&
-				u.CohesionTurn != e.Turn {
-				u.Cohesion = protocol.CohesionShaken
-				u.CohesionTurn = e.Turn
-				pushEvent(e, Event{"type": "recover", "unit": u.ID, "to": "shaken"})
+			// R-3.3 第 5 步 / R-3.5.2：压制未降到恢复门槛以下就重新累计
+			if u.Suppression >= Suppression.RecoverBelow {
+				u.RoutTurns = 0
+			} else {
+				u.RoutTurns++
+				if u.RoutTurns >= Cohesion.RoutRecoverTurns && u.CohesionTurn != e.Turn {
+					u.Cohesion = protocol.CohesionShaken
+					u.CohesionTurn = e.Turn
+					pushEvent(e, Event{"type": "recover", "unit": u.ID, "to": "shaken"})
+				}
 			}
 		} else if u.Cohesion == protocol.CohesionShaken &&
 			u.Suppression < Suppression.RecoverBelow && u.CohesionTurn != e.Turn {

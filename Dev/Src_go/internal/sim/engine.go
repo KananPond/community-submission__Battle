@@ -235,6 +235,10 @@ func OrderDelay(e *Engine, u *Unit, o protocol.Order) int {
 	if !u.InNet {
 		d += C2.OutOfNet
 	}
+	// R-3.5.2：营部被毁，全营 out_of_net 再 +1（与连部状态叠加）
+	if battalionLost(e, u.Side) {
+		d += C2.BattalionLostPenalty
+	}
 	if u.Suppression >= C2.SuppressedAt {
 		d += C2.SuppressedPenalty
 	}
@@ -249,6 +253,19 @@ func OrderDelay(e *Engine, u *Unit, o protocol.Order) int {
 		d += C2.LowKPenalty
 	}
 	return clampInt(d, 0, C2.MaxDelay)
+}
+
+// battalionLost 判断本方是否已无存活营部（R-3.5.2）。
+func battalionLost(e *Engine, side string) bool {
+	for _, u := range e.Units {
+		if u.Side != side || u.Destroyed {
+			continue
+		}
+		if hasSubstring(u.Kind, "battalion_hq") {
+			return false
+		}
+	}
+	return true
 }
 
 // sameOrder 判断两条命令是否等价（用于 R-3.5.3 去重）。
