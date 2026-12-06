@@ -13,7 +13,7 @@
 import { loadCatalog } from '../src/data/catalog.js';
 
 // ── 权威值（誊自 Docs/EQUIPMENT.md） ─────────────────────────────────────────
-// range/pen 单位 m / mm；power hp；speed km/h；cost 万元
+// range/pen 单位 m / mm；power hp；speed km/h；cost 万美元（USD，RULES R-6.2）
 const AUTH_W = {
   // §1.2 / §1.1
   cn_qbz97:        { doc: '§1.2',  range: [400, 400] },
