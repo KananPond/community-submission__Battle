@@ -4,22 +4,38 @@
 > 设计与数值见 [Docs/DESIGN.md](Docs/DESIGN.md)、规则见 [Docs/RULES.md](Docs/RULES.md)、装备见 [Docs/EQUIPMENT.md](Docs/EQUIPMENT.md)、出处见 [Docs/SOURCES.md](Docs/SOURCES.md)。
 > **下文所有代码路径（`internal/`、`cmd/`、`workspace/`）均相对 [Src_go/](Src_go/)。**
 
+## 当前进度
+
+| 里程碑 | 状态 | 说明 |
+|---|---|---|
+| M0 工程骨架 | ✅ 完成 | |
+| M1 接口与数据地基 | ✅ 完成 | Go 与 JS 各一份，字段一致；`catalog.json` 逐字节对拍 |
+| M2 模拟核心 | ✅ 完成 | 四相位、C2、迷雾、战斗、解体、间瞄、友伤全部落地；60 局零失败 |
+| M3 裁判与 bot 运行 | 🚧 进行中 | 子进程 bot 已能跑（`internal/bots`），`internal/judge` 的判罚与复核未接 |
+| M4 编制与平衡 | ⬜ 未开始 | 当前用 `sim` 内置的同档编成 |
+| M5–M8 | ⬜ 未开始 | 回放 / 天梯 / 赛事 / 选手包 |
+
+**两条实现的定位**：`Exp_js/` 是**可执行的规则说明书**——改一行就见效，用来试错和标定；
+`Src_go/` 是**交付物**——按前者的验证结果重写，两者同种子下统计对齐（射击 91 vs 92、击毁 13 vs 13、胜负 29:31 vs 29:31）。
+新增机制先在 JS 里跑通，再搬 Go。
+
 ## M0 工程骨架（已完成）
 
 - Go module、`cmd/arena`、`internal/*` 七包、`workspace/`、`Dev/`。
 - 验收：`go build ./...` 通过。
 
-## M1 接口与数据地基
+## M1 接口与数据地基（已完成）
 
 - `internal/protocol`：`State` / `Orders` 结构 + JSON 编解码 + 版本号。
 - `internal/data`：平台/班组/武器三层数据结构；**中美俄外贸型号总表**（见 [../Docs/EQUIPMENT.md](../Docs/EQUIPMENT.md)）；字段含分级、置信度、出处。
 - 验收：能序列化一帧 `State` 与 `Orders`；数据表可加载、可校验。
 
-## M2 模拟核心（单机可跑一局）
+## M2 模拟核心（已完成）
 
 - `internal/sim`：六角地图与地形、LOS、侦察/点亮、单位/武器、直射+穿甲(朝向)、压制、士气/凝聚力、步兵班解体、机会射击、间瞄、空袭、防空、C2 延迟、**友伤**（七类触发源，见 [../Docs/FRIENDLY_FIRE.md](../Docs/FRIENDLY_FIRE.md)）。
 - 固定步长 + 种子随机，保证确定性。
 - 验收：同种子同输入 → 结果一致；一局能从开始跑到结束。
+- **已验收**：`go test ./...` 39 项通过；20 张图 × 3 组对阵 = 60 局零失败；同种子快照逐字节一致。
 
 ## M3 裁判与 bot 运行
 
@@ -27,6 +43,8 @@
 - `workspace/bot`：可用的模板 bot。
 - `cmd/arena check`：编译 + 跑一局。
 - 验收：模板 bot 与基准 bot 能对打一局并出结果。
+- **已完成的部分**：`internal/bots` 的进程内参考 bot 与子进程适配器（含超时与帧对齐）、`workspace/bot` 模板 bot、`arena check`。
+  `internal/judge` 仍是桩——判罚规则、用时统计、确定性复核的记录与仲裁还没写。
 
 ## M4 编制与平衡
 

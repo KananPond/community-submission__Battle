@@ -4,7 +4,8 @@
 
 社区自建「AI 算法对抗大赛」的工程仓库：LLM 限时用 Go 研发 bot，bot 与 bot 在确定性营级战术兵棋中对战，赛后用 Glicko-2 出天梯图。
 
-> 当前状态：**M0 骨架 + 规则草案**。开发在 `Dev/`；`Battle/` 是正式发布区，只放已冻结的产物。
+> 当前状态：**M2 模拟核心已跑通**（Go 与 JS 双实现，行为对齐），规则仍是 v0.8 草案。
+> 开发在 `Dev/`；`Battle/` 是正式发布区，只放已冻结的产物。
 
 ## 一句话说明
 
@@ -17,8 +18,8 @@ LLM 限时（建议 90~120 分钟）编写一个 Go 程序作为 bot，通过 st
 | 路径 | 内容 | 状态 |
 |---|---|---|
 | [`Dev/`](Dev/) | 开发区，当前开发主要在这里 | 活跃 |
-| [`Dev/Src_go/`](Dev/Src_go/) | Go 工程：引擎、裁判、协议、选手包、赛程 | 开发中 |
-| [`Dev/Exp_js/`](Dev/Exp_js/) | JS 实验：回放可视化与界面原型 | 空白 |
+| [`Dev/Src_go/`](Dev/Src_go/) | Go 工程：**四相位引擎 + 协议 + 装备数据 + 选手包** | 能对局 |
+| [`Dev/Exp_js/`](Dev/Exp_js/) | JS 参考实现：协议 + 装备数据 + **可跑完一局的四相位引擎** | 能对局 |
 | [`Dev/Docs/`](Dev/Docs/) | 设计、规则草案、装备口径、实施计划 | 迭代中 |
 | [`Dev/Maps/`](Dev/Maps/) | 20 张真实地形地图源文件（可手改） | 已定 |
 | [`Docs/`](Docs/) | 对外细则：外贸装备总表与校验、友伤机制 | 已定 |
@@ -48,18 +49,22 @@ LLM 限时（建议 90~120 分钟）编写一个 Go 程序作为 bot，通过 st
 ```bash
 cd Dev/Src_go
 go build ./...
-go run ./cmd/arena
+
+go run ./cmd/arena check                  # 自检：装备目录 + 20 张地图 + 协议往返 + 跑三回合
+go run ./cmd/arena run --turns 36         # 打满 3 阶段
+go test ./...                             # 39 项测试
 ```
 
-当前仅完成目录骨架，`arena` 各子命令均为 TODO。详见 [Dev/Src_go/README.md](Dev/Src_go/README.md) 与 [Dev/PLAN.md](Dev/PLAN.md)。
+M2 模拟核心已经跑通：20 张地图 × 3 组对阵全部零失败，同种子可逐字节复现。
+`judge` / `orbat` / `rating` / `replay` 仍是桩，详见 [Dev/Src_go/README.md](Dev/Src_go/README.md) 与 [Dev/PLAN.md](Dev/PLAN.md)。
 
 ## 文档入口
 
 | 文档 | 内容 |
 |---|---|
-| [Dev/Docs/RULES.md](Dev/Docs/RULES.md) | 比赛规则（**v0.2 草案**，未冻结） |
+| [Dev/Docs/RULES.md](Dev/Docs/RULES.md) | 比赛规则（**v0.8 草案**，未冻结） |
 | [Dev/Docs/DESIGN.md](Dev/Docs/DESIGN.md) | 总设计：为什么这么定 |
-| [Dev/PLAN.md](Dev/PLAN.md) | M0~M8 里程碑 |
+| [Dev/PLAN.md](Dev/PLAN.md) | M0~M8 里程碑与当前进度 |
 | [Dev/Docs/EQUIPMENT.md](Dev/Docs/EQUIPMENT.md) | 装备体系与外贸口径 |
 | [Docs/EQUIPMENT.md](Docs/EQUIPMENT.md) | 中美俄外贸装备总表 |
 | [Docs/FRIENDLY_FIRE.md](Docs/FRIENDLY_FIRE.md) | 友伤机制完整规则 |

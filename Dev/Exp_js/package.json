@@ -1,15 +1,17 @@
 {
-  "name": "firefight-m1",
-  "version": "0.1.0",
+  "name": "firefight-ref",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "火力战（firefight）M1 的 JS 参考实现：State / Orders 协议与装备数据层",
+  "description": "火力战参考实现：State / Orders 协议、装备数据层、四相位模拟引擎与对局运行器",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "test": "node --test",
+    "check": "node scripts/check.js",
     "demo": "node scripts/demo.js",
-    "check": "node scripts/check.js"
+    "match": "node scripts/match.js",
+    "audit": "node scripts/audit_catalog.mjs"
   }
 }

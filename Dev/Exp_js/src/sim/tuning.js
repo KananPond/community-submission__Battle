@@ -1,0 +1,279 @@
+/**
+ * 全部「可调数字」的唯一住处。
+ *
+ * 为什么要单独一个文件：RULES.md 里带【待标定】的数值有十几处，散在算子代码里就没法调平衡了。
+ * 这里每个数都标了**规则条款号**和**标定状态**：
+ *
+ *   - `RULES`   —— 规则书直接给了数，照抄，不许改（改要先改规则）
+ *   - `TBD`     —— 规则书标了【待标定】，这里是暂定值，调平衡只动这些
+ *   - `DERIVED` —— 由规则书的两条数推出来的（如 MP = 速度 ÷ 12），也属待标定
+ *
+ * 换句话说：**算子代码里不许出现裸数字**。想改手感，只改这个文件。
+ */
+
+export const TUNED = Object.freeze({
+  RULES: 'RULES',
+  TBD: 'TBD',
+  DERIVED: 'DERIVED',
+});
+
+/**
+ * 回合结构（R-7.1：3 个阶段，每阶段回合数【待标定】，建议 12）。
+ */
+export const SCHEDULE = {
+  stages: 3,
+  turnsPerStage: 12,
+  /** 阶段权重 1/2/3 递增（R-7.1，规则给定） */
+  stageWeight: [1, 2, 3],
+};
+
+/**
+ * 机动（R-1.2 / R-2.5 / R-2.8）。
+ */
+export const MOVEMENT = {
+  /** 步兵每回合移动力：3 格 = 300m。TBD */
+  footMp: 3,
+  /** 车辆 MP = clamp(min, max, round(speed_kmh / divisor))。DERIVED */
+  vehicleMp: { divisor: 12, min: 4, max: 10 },
+  /** 行军态机动加成（R-2.5「机动加成」）。TBD */
+  marchBonus: 1.5,
+  /** 受损车辆机动折半。TBD */
+  damagedPenalty: 0.5,
+  /** 压制对机动的削减：×(1 - k×suppression)。R-2.4「累积降低…机动」。TBD */
+  suppressionPenalty: 0.5,
+  /** 涉水（非两栖）判定：只有 amphibious 能进 W。RULES */
+  waterPassableOnlyAmphibious: true,
+};
+
+/**
+ * 侦察（R-1.4.1 发现距离表、R-1.4.2 距离修正、R-1.4.5 滞后与过期）。
+ * 表里的数字是规则给定的，照抄。
+ */
+export const DETECTION = {
+  /** [sensor][目标状态] 发现距离，单位格 */
+  range: {
+    optic: { infStill: 5, infMove: 7, vehStill: 8, vehMove: 11 },
+    thermal: { infStill: 8, infMove: 10, vehStill: 12, vehMove: 15 },
+    radar: { infStill: 0, infMove: 2, vehStill: 6, vehMove: 16 },
+    air: { infStill: 12, infMove: 12, vehStill: 16, vehMove: 16 },
+  },
+  /** R-1.4.2 目标在树林 / 建筑群的距离乘数 */
+  targetInForest: { optic: 0.4, thermal: 0.7, radar: 1, air: 1 },
+  targetInBuilding: { optic: 0.3, thermal: 0.6, radar: 1, air: 1 },
+  /** R-1.4.2 观察者在高地 +2 格 */
+  observerOnHighGround: 2,
+  /** R-1.4.3 identified 门槛：距离 ≤ 发现距离 × 2/3 */
+  identifyFactor: 2 / 3,
+  /** R-1.4.5 滞后：上回合已发现的，超出 20% 以内仍保持 */
+  hysteresis: 1.2,
+  /** R-1.4.5 last_known 保留 3 回合 */
+  memoryTurns: 3,
+  /** R-2.7 隐蔽：只有同格或相邻能发现 */
+  concealedOpticRange: 2,
+};
+
+/**
+ * 命中（R-4.1）。规则要求**表格化 CRT（目标类型 × 距离 × 地形）**，不做连续公式，
+ * 所以这里就是一张表 + 一组乘算修正。
+ *
+ * 数值全部 TBD。标定意图：一个满编班在持续直射下 3~5 回合失去战斗力（减员或溃散），
+ * 一辆坦克挨 2~3 发同代 APFSDS 该出结果。
+ */
+export const HIT = {
+  /** 射程段上限（占武器射程的比例） */
+  bands: [0.25, 0.5, 0.75, 1.0],
+  /** 基础命中率 [段0..段3]。**一次「直射」是若干个射手的齐射**，见 shotsOf() */
+  crt: {
+    inf: [0.72, 0.58, 0.42, 0.26],
+    vehicle: [0.8, 0.66, 0.5, 0.3],
+    air: [0.45, 0.38, 0.3, 0.2],
+  },
+  /** 乘算修正 */
+  mod: {
+    /** 目标行军态（R-2.5：被拦截火力命中率显著上升） */
+    marchTarget: 1.3,
+    /** 只到 detected：面积目标，不可瞄弱点（R-4.1） */
+    detectedOnly: 0.85,
+    /** last_known：只能压制射击（R-1.4.5 / R-4.1） */
+    lastKnown: 0.3,
+    /** 射手压制满值时命中折减（R-2.4） */
+    shooterSuppressed: 0.55,
+    /** 掩体乘数，按 R-1.2 的 无/弱/中/强 四级 */
+    cover: [1.0, 0.9, 0.75, 0.55],
+    /** 目标隐蔽（R-2.7） */
+    concealed: 0.55,
+    /** 机会射击：仓促开火（R-3.2） */
+    hasty: 0.85,
+    /** 制导武器（ATGM/SAM） */
+    guided: 1.15,
+    /** 同格混战里直射不适用，另算（R-4.4） */
+    cqb: 0,
+  },
+  /** 命中率上下限，避免出现必中/必失 */
+  clamp: [0.03, 0.95],
+};
+
+/**
+ * 穿甲（R-4.2）。
+ *
+ * p_pen = clamp(lo, hi, 0.5 + slope × log2(穿深 / 装甲))
+ * 侧后命中额外加成——「侧后命中穿透概率显著提高」。
+ */
+export const PEN = {
+  slope: 0.35,
+  clamp: [0.05, 0.95],
+  /** 命中面加成 */
+  faceBonus: { front: 0, side: 0.12, rear: 0.22 },
+  /** 明确无装甲（`special: unarmored`，如卡车）直接算穿透 */
+  unarmored: 1.0,
+  /**
+   * **装甲数据缺失**（`armor_mm: null`，如 Tor-M2E 防护列是「—」）时的兜底值。
+   * 注意这和「无装甲」是两件事：缺数据不等于纸糊，兜底给 10mm 轻装甲。
+   * TBD——真实值要靠字段调研补齐，补一个就把这里往下调一格。
+   */
+  unknownArmor: 10,
+  /** 朝向装甲的扇区：±frontArc 为正面，其余到 ±sideArc 为侧面，再外为后面 */
+  frontArc: 45,
+  sideArc: 135,
+};
+
+/**
+ * 毁伤（R-4.3 / R-2.3.2）。
+ *
+ * 车辆走「穿透即可能被毁」，步兵走「减员」，两者都不设 HP 条——
+ * 规则里没有 HP 概念，只有人数和「被击毁」。
+ */
+export const DAMAGE = {
+  /** 穿透后的直接击毁概率，按弹种 */
+  killOnPen: { ap: 0.85, atgm: 0.92, he: 0.35, small_arms: 0.02, smoke: 0 },
+  /** 未击毁但已穿透 → 记为 damaged（机动减半） */
+  damagedOnPen: true,
+  /** 破甲弹对建筑内步兵的乘数（R-2.7：HE/面杀伤 ×1.2） */
+  heVsConcealed: 1.2,
+  /** R-2.7 隐蔽目标被直射 AP 无效 */
+  apVsConcealed: 0,
+  /**
+   * 步兵减员：每「命中」造成的伤亡期望 = kindLethality × 掩体系数 × 队形系数
+   * kindLethality 见下，掩体系数见 coverFactor。
+   */
+  infLethality: {
+    small_arms: 0.55, // 一「发」是一个射手的齐射，一个班一次直射打 4~5 发
+    he: 1.0, // 再乘 caliber/50
+    ap: 0.5,
+    atgm: 0.8,
+    smoke: 0,
+  },
+  /** HE 口径缩放：lethality × clamp(min, max, caliber_mm / divisor) */
+  heCaliber: { divisor: 50, min: 0.4, max: 2.6 },
+  /** 掩体对减员的折减，按 coverRank 0..3 */
+  coverFactor: [1.0, 0.9, 0.7, 0.5],
+  /** 隐蔽单位挨间瞄/空袭的毁伤与压制乘数（R-2.7） */
+  concealedVsIndirect: { damage: 1.5, suppression: 1.5 },
+  /** 阵型系数：散兵几乎没有战斗力，小组按人数比例 */
+  formFactor: { squad: 1.0, team: 0.7, straggler: 0.3 },
+};
+
+/**
+ * 压制（R-2.4 / R-3.3）。
+ * 压制是**累积量**，本回合累积的效果主要作用在下一回合（R-3.3 末注）。
+ */
+export const SUPPRESSION = {
+  /** 被射击（无论中不中） */
+  perShot: 0.15,
+  /** 命中额外 */
+  perHit: 0.12,
+  /** 每 1 名减员额外 */
+  perCasualty: 0.2,
+  /** 间瞄落点邻格的溅射 */
+  splash: 0.15,
+  /** 同格混战 */
+  cqb: 0.2,
+  /** 每回合衰减乘数。TBD */
+  decay: 0.6,
+  /** 凝聚力降级阈值 */
+  shakenAt: 0.5,
+  routAt: 0.85,
+  /** 恢复到 formed 的门槛 */
+  recoverBelow: 0.3,
+};
+
+/**
+ * 凝聚力（R-2.4 / R-3.3 第 3、5 步）。
+ */
+export const COHESION = {
+  /** rout 单位每回合自动后撤 1 格（R-2.3.7 散兵同理） */
+  routRetreat: 1,
+  /** rout 恢复所需的连续低压制回合数。TBD */
+  routRecoverTurns: 3,
+};
+
+/**
+ * 间瞄 / 空袭（R-3.4 / R-4.5）。
+ */
+export const INDIRECT = {
+  /** 落点散布：以目标格为中心的偏移半径（格）。TBD */
+  scatter: 1,
+  /** 散布概率权重：命中目标格 / 偏 1 格 */
+  scatterBias: 0.6,
+  /** 溅射半径（格） */
+  splashRadius: 1,
+  /** 溅射毁伤乘数 */
+  splashFactor: 0.5,
+  /** 单发命中概率（齐射按 1-(1-p)^n 合成）。TBD */
+  roundPk: 0.22,
+  /** 空袭：半径更大、单发威力更高 */
+  air: { splashRadius: 2, roundPk: 0.35, sorties: 2 },
+  /** 烟幕持续回合（R-4.6【待标定】） */
+  smokeTurns: 3,
+  /** 友伤预测半径 = 溅射半径 */
+  ffWarningRadius: 1,
+  /** 友伤实际发生概率系数 */
+  ffDamage: 0.6,
+};
+
+/**
+ * C2 延迟（R-3.5.2）。公式与各项取值都是规则给定的，照抄。
+ */
+export const C2 = {
+  maxDelay: 3,
+  outOfNet: 1,
+  suppressedAt: 0.5,
+  suppressedPenalty: 1,
+  shakenPenalty: 1,
+  lowKAt: 0.8,
+  lowKPenalty: 1,
+  /** 营部被毁：全营 out_of_net 再 +1 */
+  battalionLostPenalty: 1,
+  /** 连部覆盖半径 8 格（R-3.5.1） */
+  companyRadius: 8,
+  /** 部署帧 delay=0（R-3.5.3） */
+  deploymentTurn: 1,
+};
+
+/**
+ * 胜负与计分（R-7.2）。
+ */
+export const SCORING = {
+  /** 阶段结束的 6 个战争目标 */
+  objectiveMajority: 3, // 5 个点里的半数
+  /** 歼敌阈值【待标定】R-7.2 */
+  killEqThreshold: 2.0,
+  killLeadThreshold: 1.5,
+  /**
+   * 「歼敌 3：致溃散达标」的阈值，按阶段计（R-7.2）。
+   *
+   * 20 张图 × 3 组对阵（60 局）实测，同一批对局按不同阈值重算区分度：
+   *   阈值 2 → 双方都达标 67% / 仅一方 22% / 都没 12%   ← 目标白送
+   *   阈值 4 → 双方都达标 32% / 仅一方 31% / 都没 37%   ← 三分最匀
+   *   阈值 5 → 双方都达标 14% / 仅一方 34% / 都没 52%
+   * 取 4。注意这是用 `bots/simple.js` 打出来的，选手的真实 bot 更保守，需复测。
+   */
+  routThreshold: 4,
+  /** 剩余战力 = 单位点数 × 凝聚力系数（R-7.4） */
+  cohesionFactor: { formed: 1, shaken: 0.6, rout: 0.2 },
+};
+
+/**
+ * 混编乘数 K（R-6.3）。规则给了公式与 m/β/K_floor，照抄。
+ */
+export const MIXED = { m: 0.08, beta: 2, floor: 0.6 };

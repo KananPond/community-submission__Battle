@@ -52,6 +52,7 @@ export const REJECT_REASON = Object.freeze([
   'STACK_FULL',
   'C2_DELAYED',
   'UNIT_DESTROYED',
+  'CONCEAL_FAILED', // 隐蔽条件不满足（开阔地 / 移动过 / 建制不符），与路径无关
 ]);
 
 /** 友伤触发源（R-5.1） */

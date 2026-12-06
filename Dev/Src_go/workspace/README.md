@@ -8,8 +8,24 @@
 - `submission/`：交卷目录
 - `replays/`：本地回放输出
 
-> 规则见 [Dev/Docs/RULES.md](../../Docs/RULES.md)（当前 v0.2 草案，未冻结；协议字段在 M1 定型，`bot/main.go` 是可跑通的模板）。
+> 规则见 [Dev/Docs/RULES.md](../../Docs/RULES.md)（当前 v0.8 草案，未冻结）。协议字段已在 M1 定型，
+> `bot/main.go` 是可跑通的模板——它每回合朝最近目标点走一格、看得见就开火，能完整打一局。
 > 调试图只是图池的一小部分——比赛用的 15 张地形更复杂，全部源文件见 [Dev/Maps](../../Maps/)。
+
+## 模板 bot 怎么跑
+
+```bash
+cd Dev/Src_go
+go build -o mybot.exe ./workspace/bot
+go run ./cmd/arena run --bot-blue ./mybot.exe --turns 36
+```
+
+改 `bot/main.go` 里的 `plan()` 就是改你的指挥逻辑。两个硬要求：
+
+1. **每读一行 State 必须回一行 Orders**，即使什么都不下也要回 `{"orders":[]}`。不回会被按超时处理，命令永久落后一帧。
+2. **不要自己攒状态**。地形可以缓存（首帧全量、其后为空），但敌情每帧都在变，缓存的旧位置会打出 `NO_LOS`。
+
+本地调试用 `--verbose` 看逐条交火，`go test ./...` 里也有引擎不变量可以做参考。
 
 ## 调试图
 

@@ -4,7 +4,8 @@
 
 A community-built engineering repo for an "AI Algorithm Battle" competition: LLMs develop a bot in Go under a time limit, bots fight bots in a deterministic battalion-level tactical wargame, and results are ranked with Glicko-2.
 
-> Status: **M0 skeleton + draft rules**. Development happens in `Dev/`; `Battle/` is the release area and only holds frozen artifacts.
+> Status: **M2 simulation core is up and running** (Go and JS implementations, behaviourally aligned); the rules are still a v0.8 draft.
+> Development happens in `Dev/`; `Battle/` is the release area and only holds frozen artifacts.
 
 ## In one sentence
 
@@ -17,8 +18,8 @@ Under a time limit (90–120 minutes recommended), an LLM writes a Go program as
 | Path | Contents | Status |
 |---|---|---|
 | [`Dev/`](Dev/) | Development area — where the work is | Active |
-| [`Dev/Src_go/`](Dev/Src_go/) | Go project: engine, judge, protocol, contestant package, tournament | In progress |
-| [`Dev/Exp_js/`](Dev/Exp_js/) | JS experiments: replay viewer and UI prototypes | Empty |
+| [`Dev/Src_go/`](Dev/Src_go/) | Go project: **four-phase engine + protocol + equipment data + contestant package** | Playable |
+| [`Dev/Exp_js/`](Dev/Exp_js/) | JS reference implementation: protocol + equipment data + **a four-phase engine that plays a full match** | Playable |
 | [`Dev/Docs/`](Dev/Docs/) | Design, draft rules, equipment policy, plan | Iterating |
 | [`Dev/Maps/`](Dev/Maps/) | 20 real-terrain map sources (editable) | Frozen |
 | [`Docs/`](Docs/) | External detail: export-equipment tables, friendly fire | Frozen |
@@ -48,18 +49,22 @@ Under a time limit (90–120 minutes recommended), an LLM writes a Go program as
 ```bash
 cd Dev/Src_go
 go build ./...
-go run ./cmd/arena
+
+go run ./cmd/arena check                  # self-check: catalog + 20 maps + protocol round-trip + 3 turns
+go run ./cmd/arena run --turns 36         # play all 3 stages
+go test ./...                             # 39 tests
 ```
 
-Only the directory skeleton exists so far; all `arena` subcommands are TODOs. See [Dev/Src_go/README.md](Dev/Src_go/README.md) and [Dev/PLAN.md](Dev/PLAN.md) for details.
+The M2 simulation core is up: 20 maps x 3 matchups all complete without failure, and the same seed reproduces byte-for-byte.
+`judge` / `orbat` / `rating` / `replay` are still stubs. See [Dev/Src_go/README.md](Dev/Src_go/README.md) and [Dev/PLAN.md](Dev/PLAN.md).
 
 ## Documents
 
 | Document | Contents |
 |---|---|
-| [Dev/Docs/RULES.md](Dev/Docs/RULES.md) | Competition rules (**v0.2 draft**, not frozen) |
+| [Dev/Docs/RULES.md](Dev/Docs/RULES.md) | Competition rules (**v0.8 draft**, not frozen) |
 | [Dev/Docs/DESIGN.md](Dev/Docs/DESIGN.md) | Overall design: why the rules are what they are |
-| [Dev/PLAN.md](Dev/PLAN.md) | Milestones M0–M8 |
+| [Dev/PLAN.md](Dev/PLAN.md) | Milestones M0–M8 and current progress |
 | [Dev/Docs/EQUIPMENT.md](Dev/Docs/EQUIPMENT.md) | Equipment system and export-only policy |
 | [Docs/EQUIPMENT.md](Docs/EQUIPMENT.md) | US/China/Russia export equipment master tables |
 | [Docs/FRIENDLY_FIRE.md](Docs/FRIENDLY_FIRE.md) | Friendly-fire rules and formulas |

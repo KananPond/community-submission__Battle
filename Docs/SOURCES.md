@@ -134,3 +134,44 @@
 
 > 二手来源仅用于「数量级与相对关系」校验；具体取值以一级/二级来源为准，冲突时取保守值并在
 > [EQUIPMENT-VALIDATION.md](EQUIPMENT-VALIDATION.md) §4 记录。
+
+## 6. 指挥与后勤车辆（2026-12 调研，对应 EQUIPMENT.md §6）
+
+> 这三类单位此前是「编成抽象值」，没有型号也没有出处。下表是按「现实里这一级用什么车」逐个查的，
+> 取**主力指挥车 / 运输车**作代表型号，参谋与通信设备折进造价。
+
+**指挥车辆**
+
+- [ZSD-89 装甲输送车参数（320 马力 / 65 km·h / 防 12.7mm / 乘员 2+13） — 科普中国](https://www.kepuchina.cn/kpcs/qyz/wgbq/06/201612/t20161228_57781.shtml)
+- [89 式技术参数（14.3t / 320hp / 65 km·h / 水上 6 km·h） — 央视网](https://big5.cctv.com/gate/big5/www.cctv.cn/military/dict/2003-01-07/51.shtml)
+- [CSK181 装甲突击车（6.2t / 220kW / 120 km·h / 载 10 人） — 人民日报客户端](https://www.peopleapp.com/rmharticle/30020011997)
+- [CSK181 定位含「指挥班组转运」 — 百度百科](https://baike.baidu.com/item/%E7%AC%AC%E4%B8%89%E4%BB%A3%E7%8C%9B%E5%A3%ABCSK181%E5%9E%8B%E9%98%B2%E6%8A%A4%E7%AA%81%E5%87%BB%E8%BD%A6/68091648)
+- [M1068A3 SICPS 完整参数（275hp / 66 km·h / 铝装甲 44.5mm / 浮渡） — GlobalSecurity](https://globalsecurity.org/military/systems/ground/m1068-specs.htm)
+- [M1068A3（乘员 4 / 指挥所设备 / 天线桅杆） — FAS](https://fas.org/man/dod-101/sys/land/docs/m1068.htm)
+- [M1130 Stryker CV（350hp / 100 km·h / 16.47t / 防 14.5mm） — Stryker 车族条目](https://www.wikiwand.com/zh-cn/articles/Stryker)
+- [R-149MA1（BTR-80 K1Sh1 底盘 / KamAZ-7403 256hp / 80 km·h / 乘员 6） — Armed Conflicts](http://armedconflicts.com/RUS-R-149MA1-velitelsko-stabni-vozidlo-t252192)
+- [BTR-80 车族与 BTR-80K 指挥型（260hp / 90 km·h / 钢 10mm / 浮渡） — GlobalSecurity](https://globalsecurity.org/military/world/russia/btr-80-specs.htm)
+
+**补给车辆**
+
+- [陕汽 SX2190（6×6 / 280PS / 80 km·h / 整备 11.5t） — 新浪汽车](https://auto.sina.com.cn/news/2009-01-04/1500446271.shtml)
+- [SX2190 规格（载荷 7–8t / 86 km·h / 行程 ~1000km） — GlobalSecurity](https://www.globalsecurity.org/military/world/china/shaanxi-sx2190-specs.htm)
+- [HEMTT A4 / M978A4 官方册（Caterpillar C-15 500hp / 100 km·h / 8×8 / 9,464L） — Oshkosh Defense (PDF)](https://oshkoshdefense.com/wp-content/uploads/2018/12/17312_HEMTT-A4-FuelSrvcng_LowRes_4.29.2015.pdf)
+- [Ural-4320 官方册（YaMZ-238M2 240hp / 85 km·h / 载荷 7t / 涉水 1.75m） — URAL (PDF)](https://www.batseer.mn/files/ural/Catalogue_URAL_eng_2010.pdf)
+- [Ural-4320（15.2t 总重 / 载荷 6.9t） — Deagel](https://www.deagel.com/Armies/Ural-4320/a002606)
+
+**机动性补全（EQUIPMENT.md §7.1）**
+
+- [PLL-05（WZ551 6×6 / 235kW 道依茨 / 16.5t / 85 km·h） — 新浪军事](https://mil.news.sina.com.cn/jssd/2017-03-24/doc-ifycstww0900693.shtml)
+- [SR-5（TA5310 6×6 / 25t / 85 km·h / 600km，功率未公开） — 凤凰网](https://i.ifeng.com/c/8UC7eh5Lq7p)
+- [FM-90（6×6 底盘 / 10t 级 / 80 km·h / 探测 25km） — 百度百科](https://baike.baidu.com/view/14572178.htm)
+- [HIMARS 官方规格（FMTV A1 / 330hp / 94 km·h / 15.9t） — Lockheed Martin (PDF)](https://bemil.chosun.com/nbrd/data/10094/upfile/201011/20101130111500.pdf)
+- [Tor-M2E 履带底盘（GM-5955.15-01 / 840hp / 65 km·h） — 腾讯新闻](https://news.qq.com/rain/a/20220827A02JV400)
+- [Tor-M2E 轮式型 80 km·h — RedStar](https://www.redstar.gr/index.php?option=com_content&view=article&id=2927)
+
+**弹药补全（EQUIPMENT.md §7.2）**
+
+- [30×165 AP-T 弹道表（60° 着角：22mm@500m / 18mm@1000m / 14mm@1500m） — Arcus (PDF)](https://arcus.bg/wp-content/uploads/2020/04/30x165mm-2A42-AP-T.pdf)
+- [3UBR6 侵彻值与 3UBR8 APDS 说明 — 网易](https://www.163.com/dy/article/IRLS14DN051597CR.html)
+- [VT-4 弹药（BTA-4 APFSDS 2km 600mm；BTJ1 破甲弹无公开破甲值） — 新浪军事](https://mil.sina.cn/sd/2018-10-15/detail-ifxeuwws4538712.d.html)
+- [AT-4（84mm / 有效 300m / 破甲 420mm） — 腾讯新闻](https://news.qq.com/rain/a/20200915A0J4LF00)

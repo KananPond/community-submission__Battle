@@ -1,0 +1,1441 @@
+{
+ "version": 1,
+ "generated_from": "tools/atlas_sites.json",
+ "grid": {
+  "cols": 30,
+  "rows": 30,
+  "hex_m": 100,
+  "size_m": 3000
+ },
+ "total": 20,
+ "debug_count": 5,
+ "competition_count": 15,
+ "coordinate_note": "每张图的 center / bbox 为 WGS-84 十进制度，可直接在任意地图服务中定位校验；bbox 为 3km×3km 方框的西南角与东北角。",
+ "sources": [
+  "OpenStreetMap contributors (ODbL)",
+  "EU-DEM v1.1 25m elevation via opentopodata.org"
+ ],
+ "maps": [
+  {
+   "id": "d01-demerthin",
+   "name": "Demerthin",
+   "tier": "debug",
+   "region": "DE-Brandenburg",
+   "theme": "北德平原 · 开阔农田",
+   "center": {
+    "lat": 52.97283,
+    "lon": 12.29182
+   },
+   "bbox": {
+    "south": 52.959355,
+    "west": 12.269444,
+    "north": 52.986305,
+    "east": 12.314196
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      19,
+      12
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      15,
+      20
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      12,
+      15
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      23,
+      19
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      16,
+      7
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 85.6,
+    "树林": 6.6,
+    "零散建筑": 4.1,
+    "建筑群": 2.6,
+    "河流": 1.2
+   },
+   "files": {
+    "json": "d01-demerthin.json",
+    "svg": "d01-demerthin.svg"
+   },
+   "size_bytes": {
+    "json": 18568,
+    "svg": 278430
+   }
+  },
+  {
+   "id": "d02-wszemborz",
+   "name": "Wszembórz",
+   "tier": "debug",
+   "region": "PL-Wielkopolska",
+   "theme": "波兰平原 · 单村单路",
+   "center": {
+    "lat": 52.18716,
+    "lon": 17.63078
+   },
+   "bbox": {
+    "south": 52.173685,
+    "west": 17.608802,
+    "north": 52.200635,
+    "east": 17.652758
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      13,
+      14
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      20,
+      18
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      20,
+      25
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      9,
+      24
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      25,
+      13
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 86.8,
+    "零散建筑": 7.0,
+    "河流": 3.4,
+    "建筑群": 2.0,
+    "树林": 0.8
+   },
+   "files": {
+    "json": "d02-wszemborz.json",
+    "svg": "d02-wszemborz.svg"
+   },
+   "size_bytes": {
+    "json": 18573,
+    "svg": 263024
+   }
+  },
+  {
+   "id": "d03-stolmir",
+   "name": "Štolmíř",
+   "tier": "debug",
+   "region": "CZ-Bohemia",
+   "theme": "易北河低地 · 平缓",
+   "center": {
+    "lat": 50.08658,
+    "lon": 14.84172
+   },
+   "bbox": {
+    "south": 50.073105,
+    "west": 14.820719,
+    "north": 50.100055,
+    "east": 14.862721
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      26,
+      6
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      15,
+      15
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      19,
+      3
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      9,
+      7
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      16,
+      9
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 54.0,
+    "缓丘": 18.4,
+    "高地": 8.7,
+    "建筑群": 7.1,
+    "河流": 5.4,
+    "零散建筑": 5.1,
+    "树林": 1.2
+   },
+   "files": {
+    "json": "d03-stolmir.json",
+    "svg": "d03-stolmir.svg"
+   },
+   "size_bytes": {
+    "json": 19484,
+    "svg": 485978
+   }
+  },
+  {
+   "id": "d04-ulejno",
+   "name": "Ulejno",
+   "tier": "debug",
+   "region": "PL-Wielkopolska",
+   "theme": "波兰平原 · 田块网格",
+   "center": {
+    "lat": 52.25922,
+    "lon": 17.36527
+   },
+   "bbox": {
+    "south": 52.245745,
+    "west": 17.343256,
+    "north": 52.272695,
+    "east": 17.387284
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      25,
+      24
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      14,
+      14
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      5,
+      26
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      3,
+      20
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      26,
+      15
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 79.6,
+    "树林": 11.8,
+    "零散建筑": 4.4,
+    "河流": 2.9,
+    "建筑群": 1.3
+   },
+   "files": {
+    "json": "d04-ulejno.json",
+    "svg": "d04-ulejno.svg"
+   },
+   "size_bytes": {
+    "json": 18649,
+    "svg": 258435
+   }
+  },
+  {
+   "id": "d05-zasutowo",
+   "name": "Zasutowo",
+   "tier": "debug",
+   "region": "PL-Wielkopolska",
+   "theme": "波兰平原 · 林地斑块",
+   "center": {
+    "lat": 52.35113,
+    "lon": 17.46697
+   },
+   "bbox": {
+    "south": 52.337655,
+    "west": 17.44491,
+    "north": 52.364605,
+    "east": 17.48903
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      3,
+      22
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      10,
+      19
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      17,
+      17
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      12,
+      11
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      26,
+      8
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 44.3,
+    "树林": 31.6,
+    "零散建筑": 14.3,
+    "河流": 5.8,
+    "建筑群": 4.0
+   },
+   "files": {
+    "json": "d05-zasutowo.json",
+    "svg": "d05-zasutowo.svg"
+   },
+   "size_bytes": {
+    "json": 19466,
+    "svg": 374482
+   }
+  },
+  {
+   "id": "c01-burghaun",
+   "name": "Burghaun",
+   "tier": "competition",
+   "region": "DE-Hessen",
+   "theme": "河谷城镇 · 河桥争夺",
+   "center": {
+    "lat": 50.6936,
+    "lon": 9.7264
+   },
+   "bbox": {
+    "south": 50.680125,
+    "west": 9.705129,
+    "north": 50.707075,
+    "east": 9.747671
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      12,
+      19
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      17,
+      13
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      9,
+      13
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      24,
+      22
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      15,
+      25
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 36.4,
+    "缓丘": 17.8,
+    "树林": 12.8,
+    "建筑群": 11.4,
+    "零散建筑": 9.8,
+    "河流": 7.9,
+    "高地": 3.9
+   },
+   "files": {
+    "json": "c01-burghaun.json",
+    "svg": "c01-burghaun.svg"
+   },
+   "size_bytes": {
+    "json": 19483,
+    "svg": 685078
+   }
+  },
+  {
+   "id": "c02-langenschwarz",
+   "name": "Langenschwarz",
+   "tier": "competition",
+   "region": "DE-Hessen",
+   "theme": "丘陵农田 · 林地与村落交错",
+   "center": {
+    "lat": 50.71895,
+    "lon": 9.63237
+   },
+   "bbox": {
+    "south": 50.705475,
+    "west": 9.611087,
+    "north": 50.732425,
+    "east": 9.653653
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      12,
+      15
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      20,
+      3
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      9,
+      9
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      20,
+      13
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      22,
+      26
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 46.1,
+    "树林": 29.9,
+    "缓丘": 7.8,
+    "零散建筑": 6.4,
+    "河流": 4.4,
+    "建筑群": 4.1,
+    "高地": 1.2
+   },
+   "files": {
+    "json": "c02-langenschwarz.json",
+    "svg": "c02-langenschwarz.svg"
+   },
+   "size_bytes": {
+    "json": 19509,
+    "svg": 505571
+   }
+  },
+  {
+   "id": "c03-grossentaft",
+   "name": "Großentaft",
+   "tier": "competition",
+   "region": "DE-Hessen",
+   "theme": "起伏丘陵 · 制高点",
+   "center": {
+    "lat": 50.74076,
+    "lon": 9.85942
+   },
+   "bbox": {
+    "south": 50.727285,
+    "west": 9.838127,
+    "north": 50.754235,
+    "east": 9.880713
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      11,
+      11
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      13,
+      19
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      26,
+      10
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      18,
+      5
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      20,
+      21
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 49.9,
+    "树林": 19.7,
+    "缓丘": 13.6,
+    "零散建筑": 7.2,
+    "河流": 4.6,
+    "建筑群": 4.4,
+    "高地": 0.7
+   },
+   "files": {
+    "json": "c03-grossentaft.json",
+    "svg": "c03-grossentaft.svg"
+   },
+   "size_bytes": {
+    "json": 19487,
+    "svg": 466052
+   }
+  },
+  {
+   "id": "c04-hemmen",
+   "name": "Hemmen",
+   "tier": "competition",
+   "region": "DE-Hessen",
+   "theme": "谷地村落 · 河湾",
+   "center": {
+    "lat": 50.62081,
+    "lon": 9.6072
+   },
+   "bbox": {
+    "south": 50.607335,
+    "west": 9.585962,
+    "north": 50.634285,
+    "east": 9.628438
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      25,
+      26
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      14,
+      12
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      13,
+      3
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      26,
+      8
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      4,
+      5
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 44.1,
+    "树林": 16.1,
+    "缓丘": 15.3,
+    "高地": 9.4,
+    "河流": 9.4,
+    "零散建筑": 4.2,
+    "建筑群": 1.3
+   },
+   "files": {
+    "json": "c04-hemmen.json",
+    "svg": "c04-hemmen.svg"
+   },
+   "size_bytes": {
+    "json": 19464,
+    "svg": 455565
+   }
+  },
+  {
+   "id": "c05-oberschwarzach",
+   "name": "Oberschwarzach",
+   "tier": "competition",
+   "region": "DE-Franken",
+   "theme": "施泰格瓦尔德北缘 · 农林交错",
+   "center": {
+    "lat": 49.86071,
+    "lon": 10.40988
+   },
+   "bbox": {
+    "south": 49.847235,
+    "west": 10.388978,
+    "north": 49.874185,
+    "east": 10.430782
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      26,
+      4
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      14,
+      17
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      15,
+      9
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      26,
+      13
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      24,
+      20
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 54.7,
+    "缓丘": 15.0,
+    "树林": 9.9,
+    "零散建筑": 5.6,
+    "建筑群": 5.4,
+    "高地": 5.1,
+    "河流": 4.3
+   },
+   "files": {
+    "json": "c05-oberschwarzach.json",
+    "svg": "c05-oberschwarzach.svg"
+   },
+   "size_bytes": {
+    "json": 19522,
+    "svg": 569667
+   }
+  },
+  {
+   "id": "c06-burgwindheim",
+   "name": "Burgwindheim",
+   "tier": "competition",
+   "region": "DE-Franken",
+   "theme": "施泰格瓦尔德 · 密林",
+   "center": {
+    "lat": 49.82855,
+    "lon": 10.59595
+   },
+   "bbox": {
+    "south": 49.815075,
+    "west": 10.575062,
+    "north": 49.842025,
+    "east": 10.616838
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      7,
+      25
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      14,
+      13
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      19,
+      18
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      26,
+      10
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      3,
+      3
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 51.0,
+    "树林": 24.1,
+    "缓丘": 9.9,
+    "零散建筑": 6.2,
+    "建筑群": 4.8,
+    "河流": 3.7,
+    "高地": 0.3
+   },
+   "files": {
+    "json": "c06-burgwindheim.json",
+    "svg": "c06-burgwindheim.svg"
+   },
+   "size_bytes": {
+    "json": 19492,
+    "svg": 781403
+   }
+  },
+  {
+   "id": "c07-moenchsambach",
+   "name": "Mönchsambach",
+   "tier": "competition",
+   "region": "DE-Franken",
+   "theme": "林间村落 · 狭路",
+   "center": {
+    "lat": 49.81794,
+    "lon": 10.67795
+   },
+   "bbox": {
+    "south": 49.804465,
+    "west": 10.657066,
+    "north": 49.831415,
+    "east": 10.698834
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      5,
+      19
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      14,
+      15
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      7,
+      10
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      23,
+      20
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      8,
+      26
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 57.2,
+    "缓丘": 15.4,
+    "高地": 8.8,
+    "树林": 8.1,
+    "零散建筑": 4.7,
+    "河流": 3.2,
+    "建筑群": 2.6
+   },
+   "files": {
+    "json": "c07-moenchsambach.json",
+    "svg": "c07-moenchsambach.svg"
+   },
+   "size_bytes": {
+    "json": 19487,
+    "svg": 847663
+   }
+  },
+  {
+   "id": "c08-kappel",
+   "name": "Kappel",
+   "tier": "competition",
+   "region": "DE-Franken",
+   "theme": "丘陵梯田 · 分散农舍",
+   "center": {
+    "lat": 49.82421,
+    "lon": 10.61327
+   },
+   "bbox": {
+    "south": 49.810735,
+    "west": 10.592383,
+    "north": 49.837685,
+    "east": 10.634157
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      16,
+      16
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      6,
+      24
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      3,
+      14
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      8,
+      3
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      25,
+      9
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 50.1,
+    "缓丘": 16.7,
+    "树林": 12.1,
+    "高地": 8.4,
+    "建筑群": 4.7,
+    "零散建筑": 4.6,
+    "河流": 3.4
+   },
+   "files": {
+    "json": "c08-kappel.json",
+    "svg": "c08-kappel.svg"
+   },
+   "size_bytes": {
+    "json": 19480,
+    "svg": 701918
+   }
+  },
+  {
+   "id": "c09-nove-mlyny",
+   "name": "Nové Mlýny",
+   "tier": "competition",
+   "region": "CZ-Bohemia",
+   "theme": "易北河低地 · 水网",
+   "center": {
+    "lat": 50.15511,
+    "lon": 15.17733
+   },
+   "bbox": {
+    "south": 50.141635,
+    "west": 15.156299,
+    "north": 50.168585,
+    "east": 15.198361
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      26,
+      25
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      10,
+      4
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      21,
+      5
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      4,
+      22
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      13,
+      13
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 72.1,
+    "河流": 12.4,
+    "零散建筑": 7.6,
+    "建筑群": 7.3,
+    "树林": 0.6
+   },
+   "files": {
+    "json": "c09-nove-mlyny.json",
+    "svg": "c09-nove-mlyny.svg"
+   },
+   "size_bytes": {
+    "json": 19474,
+    "svg": 422343
+   }
+  },
+  {
+   "id": "c10-hradistko",
+   "name": "Hradištko",
+   "tier": "competition",
+   "region": "CZ-Bohemia",
+   "theme": "低地林带 · 长直道路",
+   "center": {
+    "lat": 50.16549,
+    "lon": 14.93505
+   },
+   "bbox": {
+    "south": 50.152015,
+    "west": 14.914015,
+    "north": 50.178965,
+    "east": 14.956085
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      24,
+      15
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      13,
+      9
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      4,
+      10
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      16,
+      16
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      16,
+      3
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "树林": 46.4,
+    "开阔地": 29.4,
+    "零散建筑": 11.0,
+    "河流": 11.0,
+    "建筑群": 2.1
+   },
+   "files": {
+    "json": "c10-hradistko.json",
+    "svg": "c10-hradistko.svg"
+   },
+   "size_bytes": {
+    "json": 19474,
+    "svg": 372565
+   }
+  },
+  {
+   "id": "c11-litol",
+   "name": "Litol",
+   "tier": "competition",
+   "region": "CZ-Bohemia",
+   "theme": "城镇边缘 · 高密度街区",
+   "center": {
+    "lat": 50.187,
+    "lon": 14.84962
+   },
+   "bbox": {
+    "south": 50.173525,
+    "west": 14.828575,
+    "north": 50.200475,
+    "east": 14.870665
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      15,
+      25
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      8,
+      26
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      21,
+      13
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      12,
+      17
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      17,
+      8
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 58.1,
+    "零散建筑": 14.8,
+    "建筑群": 13.9,
+    "河流": 10.2,
+    "树林": 3.0
+   },
+   "files": {
+    "json": "c11-litol.json",
+    "svg": "c11-litol.svg"
+   },
+   "size_bytes": {
+    "json": 19467,
+    "svg": 587745
+   }
+  },
+  {
+   "id": "c12-skorogoszcz",
+   "name": "Skorogoszcz",
+   "tier": "competition",
+   "region": "PL-Silesia",
+   "theme": "尼斯河渡口 · 桥头堡",
+   "center": {
+    "lat": 50.7603,
+    "lon": 17.68005
+   },
+   "bbox": {
+    "south": 50.746825,
+    "west": 17.658748,
+    "north": 50.773775,
+    "east": 17.701352
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      13,
+      10
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      24,
+      14
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      17,
+      15
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      20,
+      8
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      10,
+      16
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 75.4,
+    "零散建筑": 8.0,
+    "树林": 6.8,
+    "河流": 6.8,
+    "建筑群": 3.0
+   },
+   "files": {
+    "json": "c12-skorogoszcz.json",
+    "svg": "c12-skorogoszcz.svg"
+   },
+   "size_bytes": {
+    "json": 19473,
+    "svg": 378957
+   }
+  },
+  {
+   "id": "c13-dabrowa",
+   "name": "Dąbrowa",
+   "tier": "competition",
+   "region": "PL-Silesia",
+   "theme": "平原林岛 · 开阔正面",
+   "center": {
+    "lat": 50.68328,
+    "lon": 17.7492
+   },
+   "bbox": {
+    "south": 50.669805,
+    "west": 17.727933,
+    "north": 50.696755,
+    "east": 17.770467
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      12,
+      9
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      7,
+      14
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      15,
+      15
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      17,
+      22
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      22,
+      16
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 38.6,
+    "树林": 32.3,
+    "零散建筑": 13.0,
+    "缓丘": 7.8,
+    "建筑群": 4.2,
+    "河流": 4.1
+   },
+   "files": {
+    "json": "c13-dabrowa.json",
+    "svg": "c13-dabrowa.svg"
+   },
+   "size_bytes": {
+    "json": 19480,
+    "svg": 422563
+   }
+  },
+  {
+   "id": "c14-stobrawa",
+   "name": "Stobrawa",
+   "tier": "competition",
+   "region": "PL-Silesia",
+   "theme": "大片针叶林 · 近战",
+   "center": {
+    "lat": 50.84946,
+    "lon": 17.62898
+   },
+   "bbox": {
+    "south": 50.835985,
+    "west": 17.607638,
+    "north": 50.862935,
+    "east": 17.650322
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      11,
+      11
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      14,
+      18
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      18,
+      11
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      15,
+      26
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      24,
+      7
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 62.1,
+    "树林": 22.7,
+    "河流": 6.9,
+    "零散建筑": 6.8,
+    "建筑群": 1.6
+   },
+   "files": {
+    "json": "c14-stobrawa.json",
+    "svg": "c14-stobrawa.svg"
+   },
+   "size_bytes": {
+    "json": 19463,
+    "svg": 316269
+   }
+  },
+  {
+   "id": "c15-borkowice",
+   "name": "Borkowice",
+   "tier": "competition",
+   "region": "PL-Silesia",
+   "theme": "西里西亚 · 林地与农田相间",
+   "center": {
+    "lat": 50.74276,
+    "lon": 17.7126
+   },
+   "bbox": {
+    "south": 50.729285,
+    "west": 17.691306,
+    "north": 50.756235,
+    "east": 17.733894
+   },
+   "objectives": [
+    {
+     "id": "O1",
+     "hex": [
+      11,
+      7
+     ]
+    },
+    {
+     "id": "O2",
+     "hex": [
+      22,
+      26
+     ]
+    },
+    {
+     "id": "O3",
+     "hex": [
+      14,
+      15
+     ]
+    },
+    {
+     "id": "O4",
+     "hex": [
+      4,
+      4
+     ]
+    },
+    {
+     "id": "O5",
+     "hex": [
+      20,
+      4
+     ]
+    }
+   ],
+   "military_in_bbox": false,
+   "composition": {
+    "开阔地": 55.8,
+    "树林": 26.4,
+    "缓丘": 7.6,
+    "零散建筑": 5.7,
+    "河流": 2.3,
+    "建筑群": 2.0,
+    "高地": 0.2
+   },
+   "files": {
+    "json": "c15-borkowice.json",
+    "svg": "c15-borkowice.svg"
+   },
+   "size_bytes": {
+    "json": 19502,
+    "svg": 296236
+   }
+  }
+ ]
+}

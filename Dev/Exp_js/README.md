@@ -1,22 +1,26 @@
-# Dev/Exp_js · M1 参考实现（协议 + 数据层）
+# Dev/Exp_js · 参考实现（协议 + 数据 + 模拟引擎）
 
-火力战 M1 的 **JS 参考实现**。功能对应 PLAN.md 的 M1：
+火力战的 **JS 参考实现**，覆盖 PLAN.md 的 M1 与 M2：
 
-- `internal/protocol` → `src/protocol/`：State / Orders 结构、JSON 编解码、版本号、校验
-- `internal/data` → `src/data/`：平台 / 班组 / 武器三层装备目录，加载与校验
-- 验收：**能序列化一帧 State 与 Orders；数据表可加载、可校验**
+- `src/protocol/`：State / Orders 结构、JSON 编解码、版本号、校验
+- `src/data/`：平台 / 班组 / 武器三层装备目录，加载与校验
+- `src/sim/`：**M2 模拟引擎**——四相位回合、C2 延迟、迷雾、命中/穿甲/压制/解体、间瞄与友伤
+- `src/bots/` + `scripts/match.js`：对局运行器，进程内 bot 与子进程 bot 走同一个 `plan(view)` 接口
 
-不是玩具：`scripts/demo.js` 会真的起一个 bot 子进程，走 stdin/stdout 逐行 JSON 跑完一个来回。
+不是玩具：`node scripts/match.js` 能完整打完 36 回合（3 阶段 × 12），20 张地图 × 3 组对阵全部零失败。
 
-> 规则依据：[../Docs/RULES.md](../Docs/RULES.md) v0.6 · 协议条款 `R-9`
+> 规则依据：[../Docs/RULES.md](../Docs/RULES.md) v0.8 · 协议条款 `R-9`、时序 `R-3`、战斗 `R-4`
 
 ## 跑起来
 
 ```bash
 cd Dev/Exp_js
-node --test              # 41 个测试
-node scripts/check.js    # 自检：目录 + 协议 + 负例
-node scripts/demo.js     # 端到端：引擎(本脚本) ↔ bot 子进程
+node --test                    # 75 个测试（协议 + 数据 + 引擎不变量）
+node scripts/check.js          # 自检：目录 + 协议 + 负例
+node scripts/demo.js           # 端到端：一帧 State/Orders 往返
+node scripts/match.js          # 打一局（默认 c01，12 回合）
+node scripts/match.js --turns 36 --verbose   # 打满 3 阶段并逐条打印交火
+node scripts/audit_catalog.mjs # 装备数值对账（catalog ↔ Docs/EQUIPMENT.md）
 ```
 
 无依赖，Node ≥ 20 即可。
@@ -33,13 +37,28 @@ src/protocol/
   orders.js    Orders 校验（含路径起点、目标可见性、补给相邻、conceal 仅步兵）
   codec.js     逐行 JSON 编解码、行长限制、增量切分器
 src/data/
-  catalog.json 35 平台 / 9 班组 / 36 武器，逐条带置信度与出处
+  catalog.json 35 平台 / 9 班组 / 46 武器，逐条带置信度与出处
   catalog.js   加载 + 三层引用校验 + 索引
+src/sim/
+  tuning.js    全部【待标定】数值集中在此，逐条标 RULES 条款——调平衡只动这一个文件
+  rng.js       种子随机（R-3.6：同种子必须逐字节复现）
+  map.js       地形/掩体/移动代价、六角线 LOS、A* 寻路
+  combat.js    命中 CRT → 穿甲 → 毁伤/减员/压制（只算不判，不改状态）
+  engine.js    四相位驱动、C2 延迟、move-or-fire、机会射击、迷雾刷新、目标点、解体
+  view.js      上帝视角 → 单方 State（按 R-1.4 裁迷雾）
+  scenario.js  地图 + orbat → 初始单位
+  match.js     跑完整一局、阶段计分（R-7.2）、逐帧快照
+src/bots/
+  simple.js    进程内参考 bot（推进 + 交战 + 补给 + 间瞄）
+  subprocess.js 子进程 bot 适配器（stdin/stdout 逐行 JSON，带超时）
 src/fixtures.js          样例 State / Orders / ORBAT
 examples/template-bot.js 模板 bot（stdin → stdout）
+examples/simple-bot.js   参考 bot 的子进程版
 scripts/check.js         自检（含 10 个负例）
-scripts/demo.js          端到端演示
-test/                    41 个测试
+scripts/demo.js          一帧往返回演
+scripts/match.js         对局 CLI
+scripts/audit_catalog.mjs 装备数值对账
+test/                    75 个测试（协议 49 + 引擎 26）
 ```
 
 ## 协议要点（实现时最容易踩的几处）
@@ -65,17 +84,34 @@ test/                    41 个测试
 - 每件装备必带 `confidence`（high / medium / low）与 `source`。**没有出处的不许进目录**，校验器会直接拒。
 - 造价 `cost_usd`、可用量 `available` 一并给出，供 M4 的 orbat 预算裁决用。
 - 班组校验一条硬规则：**武器件数合计 = strength**（6 人班配 6 件主武器）。这条能挡住"3 人班配 6 支枪"这类抄错。
-- 弹种基数直接写进 `ammo_base`，与 `R-4.6` 的参考基数表对齐。
+- 弹种基数 `ammo_base` 是**逐型号的真实载弹量**（Pantsir-S1 12 发、Tor-M2E 8 发、BTR-82A 为 30mm 炮弹），出处见条目上的 `source`。`class` 只做归类，**不参与数值**——同一个 `class` 下不同型号的数值本来就不同。
+- `R-4.6` 那张按大类的参考基数表是**缺省兜底值**（某型号没填时才取用），不是权威值，也不构成"同类必须一致"的约束。装备数值的权威是 [Docs/EQUIPMENT.md](../../Docs/EQUIPMENT.md)。
 - 轻装甲车辆的 `armor_mm` 给 `null`，防护结论写在 `special`（如 `resists_14.5mm`）——**不把"抗弹口径"伪装成 RHA 厚度**。
 
 覆盖：三国 × 主战坦克 / 步战 / 装输 / 自行炮 / 火箭炮 / 防空 / 无人机 / 营部 / 连部 / 补给车，外加班组三种编成。
 **不是全表**——`Docs/EQUIPMENT.md` 里的其余型号按同一 schema 补即可，补完跑 `node scripts/check.js` 就知道有没有抄错。
 
+## 模拟引擎（M2）
+
+**一回合四个相位，顺序是硬约束**（R-3.0）：
+
+1. **直射**——按回合初位置结算，先算完再统一应用（"先死的人不少打一枪"）
+2. **移动 + 机会射击**——move-or-fire：开过火的单位本回合不能再动；待机射击每回合最多一次
+3. **压制与混战**——同格混战、溃散判定、凝聚力恢复
+4. **间瞄落点**——T 下达、T+1 落点，炮兵的"火力准备"因此必须提前规划
+
+几条**只在实现里才看得见**的语义：
+
+- `last_known` 只能对着**过期坐标**做压制射击，不能读真实位置（R-1.4.5）
+- C2 延迟只作用于需要指挥的命令，间瞄不吃延迟（R-3.5.4）；替换未生效命令会重置延迟（R-3.5.3）
+- 目标点判定是「**本格 + 6 邻格**」——装甲进不了建筑群（`MOVE_COST.U.vehicle = Infinity`），停在邻格同样算占领
+- 所有随机走 `rng.js`，同种子逐字节复现；`snapshot()` 就是给复现比对用的
+
 ## 有意不做的
 
-- **不实现模拟**：命中、穿甲、压制、LOS 属于 M2，这里只管"消息长什么样"。
-- **不裁决规则**：`conceal` 只对步兵、`supply` 必须相邻这类**结构上能判的**才校验；"这个目标有没有 LOS"留给引擎，因为协议里没有全量地形。
+- **不裁决规则之外的东西**：`conceal` 只对步兵、`supply` 必须相邻这类**结构上能判的**才校验；"这个目标有没有 LOS"留给引擎，因为协议里没有全量地形。
 - **不做预算**：orbat 的预算 / 单类上限 / 强制要素是 M4 的事。
+- **不追求 bot 棋力**：`simple.js` 只是证明协议够用的样例。它是"引擎能跑"的证据，不是参赛模板——真正的 bot 由比赛选手写。
 
 ## 与 Go 版的关系
 

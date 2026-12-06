@@ -3,3 +3,9 @@ tools/.cache/
 __pycache__/
 *.pyc
 tools/_preview.png
+
+# 历史测试 bot：只留说明，产物不入库
+# 注意必须写成「忽略全部 + 放行 README」；写成 `Dev/Archive/History_exp/`
+# 会把 README 一起忽略，clone 下来只剩空目录。
+Dev/Archive/History_exp/*
+!Dev/Archive/History_exp/README.md
