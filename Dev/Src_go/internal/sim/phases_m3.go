@@ -46,11 +46,13 @@ func tickUavs(e *Engine) {
 }
 
 // tickUavJamming 已经处在敌方干扰区内的无人机本回合失效（R-2.9）。
+// JamPrevTurn 必须保留「本回合开始前」的值：移动相位的被迫外移要据此判断上回合是否被干扰。
 func tickUavJamming(e *Engine) {
 	for _, u := range sortedUnits(e) {
 		if !u.IsUav || u.Destroyed {
 			continue
 		}
+		u.JamPrevTurn = u.JamSeenTurn
 		u.Jammed = inEnemyZone(e, u.Side, u.Pos)
 		if u.Jammed {
 			u.JamSeenTurn = e.Turn
@@ -344,17 +346,12 @@ func queueIndirect(e *Engine, u *Unit, order protocol.Order) {
 		rejectOrder(e, u, order, protocol.RejectInsufficientAmmo)
 		return
 	}
-	// R-4.6：下达时即出库扣除，abort 成功再返还
-	u.Ammo[ammoType] -= rounds
-	u.FiredThisTurn = true
-
 	if protocol.Distance(u.Pos, aim) > weapon.RangeM/100 {
-		u.Ammo[ammoType] += rounds
 		rejectOrder(e, u, order, protocol.RejectOutOfRange)
 		return
 	}
 
-	// R-5.2 友伤预警：瞄准点半径内有友军且未显式接受 → 拒绝并返还弹药
+	// R-5.2 友伤预警：瞄准点半径内有友军且未显式接受 → 拒绝
 	if !isSmoke {
 		accept := order.AcceptFratricide != nil && *order.AcceptFratricide
 		blocked := false
@@ -368,11 +365,14 @@ func queueIndirect(e *Engine, u *Unit, order protocol.Order) {
 			}
 		}
 		if blocked && !accept {
-			u.Ammo[ammoType] += rounds
 			rejectOrder(e, u, order, protocol.RejectFFBlocked)
 			return
 		}
 	}
+
+	// R-4.6：全部校验通过后才出库扣除并占用主行动；被拒绝的命令不消耗 move-or-fire
+	u.Ammo[ammoType] -= rounds
+	u.FiredThisTurn = true
 
 	repeat := u.LastAimKey == aim.Key()
 	u.LastAimKey = aim.Key()
@@ -478,7 +478,7 @@ func queueRadarMission(e *Engine, u *Unit, order protocol.Order) {
 		return
 	}
 	radar := findRadar(e, order.RadarID)
-	if radar == nil || radar.Status == protocol.RadarDestroyed {
+	if radar == nil || radar.Status == protocol.RadarDestroyed || radar.Side == u.Side {
 		rejectOrder(e, u, order, protocol.RejectRadarGone)
 		return
 	}
@@ -507,7 +507,8 @@ func applyAbort(e *Engine, u *Unit, order protocol.Order) {
 	kept := make([]*Mission, 0, len(e.Missions))
 	cancelled := 0
 	for _, m := range e.Missions {
-		if m.OrderID != order.OrderID {
+		// R-9.3：order_id 由选手自由命名，只在本方任务内匹配，避免跨方撤销
+		if m.Side != u.Side || m.OrderID != order.OrderID {
 			kept = append(kept, m)
 			continue
 		}

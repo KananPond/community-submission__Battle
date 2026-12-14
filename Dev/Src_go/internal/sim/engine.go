@@ -131,13 +131,13 @@ type LossCount struct {
 
 // Stats 是计分要用的累计量。
 type Stats struct {
-	Initial                 map[string]InitialCount
-	Losses                  map[string]*LossCount
-	EnemyFightersShotDown   map[string]int
-	Surveillance            map[string]int
-	SurveillanceAwards      map[string]int
-	DesignatedStrikes       map[string]int
-	CoreHold                map[string]int
+	Initial               map[string]InitialCount
+	Losses                map[string]*LossCount
+	EnemyFightersShotDown map[string]int
+	Surveillance          map[string]int
+	SurveillanceAwards    map[string]int
+	DesignatedStrikes     map[string]int
+	CoreHold              map[string]int
 }
 
 // Engine 是一局对战的全部状态。
@@ -306,15 +306,15 @@ func NewEngine(m *Map, blue, red []*Unit, seed uint32, cfg EngineConfig) *Engine
 			protocol.SideBlue: makeAirSide(protocol.SideBlue, airFighters(cfg.AirBlue), airAcm(cfg.AirBlue)),
 			protocol.SideRed:  makeAirSide(protocol.SideRed, airFighters(cfg.AirRed), airAcm(cfg.AirRed)),
 		},
-		Radars:       radars,
-		UavStock:     uavStock,
-		UavCatalog:   cfg.UavCatalog,
-		Catalog:      cfg.Catalog,
-		Rejections:   map[string][]protocol.Rejection{protocol.SideBlue: {}, protocol.SideRed: {}},
+		Radars:          radars,
+		UavStock:        uavStock,
+		UavCatalog:      cfg.UavCatalog,
+		Catalog:         cfg.Catalog,
+		Rejections:      map[string][]protocol.Rejection{protocol.SideBlue: {}, protocol.SideRed: {}},
 		FrameRejections: map[string][]protocol.Rejection{protocol.SideBlue: {}, protocol.SideRed: {}},
-		DefeatedEq:   map[string]float64{protocol.SideBlue: 0, protocol.SideRed: 0},
-		suppBuffer:   map[string]float64{},
-		terrainSent:  map[string][]string{protocol.SideBlue: nil, protocol.SideRed: nil},
+		DefeatedEq:      map[string]float64{protocol.SideBlue: 0, protocol.SideRed: 0},
+		suppBuffer:      map[string]float64{},
+		terrainSent:     map[string][]string{protocol.SideBlue: nil, protocol.SideRed: nil},
 		Stats: Stats{
 			Initial:               map[string]InitialCount{},
 			Losses:                map[string]*LossCount{protocol.SideBlue: {}, protocol.SideRed: {}},
@@ -529,7 +529,8 @@ func precheck(e *Engine, side string, u *Unit, o protocol.Order) (ok bool, reaso
 			return false, protocol.RejectAirCooldown, false
 		}
 		radar := findRadar(e, o.RadarID)
-		if radar == nil || radar.Status == protocol.RadarDestroyed {
+		// R-4.8 只清除敌方雷达：己方雷达不允许被本方点名（否则会白送对手体系分）
+		if radar == nil || radar.Side == side || radar.Status == protocol.RadarDestroyed {
 			return false, protocol.RejectRadarGone, false
 		}
 		return true, "", false

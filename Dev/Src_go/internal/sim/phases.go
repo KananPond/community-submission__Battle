@@ -313,11 +313,12 @@ func phaseMovement(e *Engine) {
 	}
 
 	// R-2.9：上回合被干扰的无人机，本回合移动相位被迫向外挪 1 格
+	// 用 JamPrevTurn 而不是 JamSeenTurn：后者在 tickUavJamming 里已被刷新成本回合值。
 	for _, u := range sortedUnits(e) {
 		if !u.IsUav {
 			continue
 		}
-		if u.JamSeenTurn != e.Turn-1 {
+		if u.JamPrevTurn != e.Turn-1 {
 			continue
 		}
 		if !inEnemyZone(e, u.Side, u.Pos) {

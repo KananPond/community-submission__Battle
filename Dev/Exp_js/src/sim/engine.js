@@ -251,6 +251,8 @@ function hydrate(src) {
     /** 本回合是否被防空裁决过（每架无人机每回合最多 1 次） */
     jammed: false,
     jamSeenTurn: -1,
+    /** 本回合开始前的 jamSeenTurn，供移动相位的被迫外移判定使用（R-2.9） */
+    jamPrevTurn: -1,
     /** 本回合是否担任对空值班 */
     adActive: false,
   };
@@ -400,7 +402,10 @@ function precheck(engine, side, u, o) {
       if (sortieTaken(engine.air[side])) return { ok: false, reason: 'NO_SORTIE' };
       if (!readyFighter(engine.air[side])) return { ok: false, reason: 'AIR_COOLDOWN' };
       const radar = engine.radars.find((r) => r.id === o.radar_id);
-      if (!radar || radar.status === 'destroyed') return { ok: false, reason: 'RADAR_GONE' };
+      // R-4.8 只清除敌方雷达：己方雷达不允许被本方点名（否则会白送对手体系分）
+      if (!radar || radar.side === side || radar.status === 'destroyed') {
+        return { ok: false, reason: 'RADAR_GONE' };
+      }
       return { ok: true };
     }
     case 'ew_toggle': {
@@ -743,9 +748,11 @@ function tickUavs(engine) {
 }
 
 /** 回合开始：已在敌方禁飞区内的无人机本回合失效（不提供观察）。 */
+// jamPrevTurn 必须保留「本回合开始前」的值：移动相位的被迫外移要据此判断上回合是否被干扰。
 function tickUavJamming(engine) {
   for (const u of sortedUnits(engine)) {
     if (!u.isUav || u.destroyed) continue;
+    u.jamPrevTurn = u.jamSeenTurn;
     u.jammed = inEnemyZone(engine, u.side, u.pos);
     if (u.jammed) u.jamSeenTurn = engine.turn;
   }
@@ -905,9 +912,10 @@ function phaseMovement(engine) {
   }
 
   // R-2.9：上回合被干扰的无人机，本回合移动相位被迫向外挪 1 格
+  // 用 jamPrevTurn 而不是 jamSeenTurn：后者在 tickUavJamming 里已被刷新成本回合值。
   for (const u of sortedUnits(engine)) {
     if (!u.isUav || u.destroyed) continue;
-    if (u.jamSeenTurn !== engine.turn - 1) continue;
+    if (u.jamPrevTurn !== engine.turn - 1) continue;
     if (!inEnemyZone(engine, u.side, u.pos)) continue;
     const out = outwardStep(engine, u);
     if (!out) continue;
@@ -1383,13 +1391,8 @@ function queueIndirect(engine, u, order) {
     reject(engine, u, order, 'INSUFFICIENT_AMMO');
     return;
   }
-  // R-4.6：下达时即出库扣除，abort 成功则返还
-  u.ammo[ammoType] -= rounds;
-  u.firedThisTurn = true;
-
   const rangeHex = distance(u.pos, aim);
   if (rangeHex > weapon.range_m / 100) {
-    u.ammo[ammoType] += rounds;
     reject(engine, u, order, 'OUT_OF_RANGE');
     return;
   }
@@ -1400,11 +1403,14 @@ function queueIndirect(engine, u, order) {
       (x) => !x.destroyed && x.side === u.side && distance(x.pos, aim) <= INDIRECT.ffWarningRadius,
     );
     if (friendlies.length > 0 && !order.accept_fratricide) {
-      u.ammo[ammoType] += rounds; // 返还
       reject(engine, u, order, 'FF-BLOCKED');
       return;
     }
   }
+
+  // R-4.6：全部校验通过后才出库扣除并占用主行动；被拒绝的命令不消耗 move-or-fire
+  u.ammo[ammoType] -= rounds;
+  u.firedThisTurn = true;
 
   const repeat = u.lastAimKey === key(aim);
   u.lastAimKey = key(aim);
@@ -1491,7 +1497,9 @@ function queueRadarMission(engine, u, order) {
   const fighter = readyFighter(air);
   if (!fighter) return reject(engine, u, order, 'AIR_COOLDOWN');
   const radar = engine.radars.find((r) => r.id === order.radar_id);
-  if (!radar || radar.status === 'destroyed') return reject(engine, u, order, 'RADAR_GONE');
+  if (!radar || radar.side === u.side || radar.status === 'destroyed') {
+    return reject(engine, u, order, 'RADAR_GONE');
+  }
 
   sendFighter(air, fighter);
   air.usedThisTurn = true;
@@ -1514,7 +1522,8 @@ function applyAbort(engine, u, order) {
   const kept = [];
   let cancelled = 0;
   for (const m of engine.missions) {
-    if (m.order_id !== order.order_id) {
+    // R-9.3：order_id 由选手自由命名，只在本方任务内匹配，避免跨方撤销
+    if (m.side !== u.side || m.order_id !== order.order_id) {
       kept.push(m);
       continue;
     }
@@ -2043,6 +2052,9 @@ function generateEwIntel(engine) {
       const justEmitted = t.firedThisTurn || (t.ew?.on && t.ewOnSinceTurn === engine.turn);
       const weakSignal = !justEmitted
         && engine.turn - (t.lastEmitTurn ?? 0) >= DEVIATION.locate.weakSignalTurns;
+      // R-3.4 表 1「无线电静默 + 机动」以目标不在辐射为前提；本函数的候选目标
+      // 全部是开机中的电战单位（R-2.9：关机 = 无信号 = 探测不到），因此该修正不适用。
+      const silentManeuver = t.movedThisTurn && !t.ew?.on;
 
       createIntel(engine, side, {
         level: 'L1',
@@ -2054,7 +2066,7 @@ function generateEwIntel(engine) {
           justEmitted,
           weakSignal,
           crossFix: covering.length >= 2,
-          silentManeuver: t.movedThisTurn && !justEmitted,
+          silentManeuver,
         }),
       });
     }

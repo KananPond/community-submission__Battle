@@ -80,13 +80,15 @@ type Unit struct {
 	EnduranceLeft *int
 	Operator      string
 	// 操作组专有
-	LaunchedThisTurn      bool
-	LaunchQueuedThisTurn  bool
-	Refit                 int
-	LaunchCount           int
+	LaunchedThisTurn     bool
+	LaunchQueuedThisTurn bool
+	Refit                int
+	LaunchCount          int
 	// Jammed / JamSeenTurn：本回合是否被干扰裁决过 / 上次被干扰的回合
+	// JamPrevTurn 是「本回合开始前」的 JamSeenTurn，供移动相位的被迫外移判定使用（R-2.9）
 	Jammed      bool
 	JamSeenTurn int
+	JamPrevTurn int
 	// AdActive 本回合是否担任对空值班
 	AdActive bool
 
@@ -216,6 +218,9 @@ func (u *Unit) hydrate() {
 	}
 	if u.JamSeenTurn == 0 {
 		u.JamSeenTurn = -1
+	}
+	if u.JamPrevTurn == 0 {
+		u.JamPrevTurn = -1
 	}
 	u.MoveQueue = []protocol.Pos{}
 	u.InNet = true

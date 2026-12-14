@@ -251,6 +251,9 @@ func generateEwIntel(e *Engine) {
 
 			justEmitted := t.FiredThisTurn || (t.EW.On && t.EWOnSinceTurn == e.Turn)
 			weakSignal := !justEmitted && e.Turn-t.LastEmitTurn >= Deviation.WeakSignalTurns
+			// R-3.4 表 1「无线电静默 + 机动」以目标不在辐射为前提；本函数的候选目标
+			// 全部是开机中的电战单位（R-2.9：关机 = 无信号 = 探测不到），因此该修正不适用。
+			silentManeuver := t.MovedThisTurn && !t.EW.On
 
 			createIntel(e, side, IntelParams{
 				Level:    protocol.IntelL1,
@@ -262,7 +265,7 @@ func generateEwIntel(e *Engine) {
 					JustEmitted:    justEmitted,
 					WeakSignal:     weakSignal,
 					CrossFix:       len(covering) >= 2,
-					SilentManeuver: t.MovedThisTurn && !justEmitted,
+					SilentManeuver: silentManeuver,
 				}),
 			})
 		}

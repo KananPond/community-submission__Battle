@@ -2121,3 +2121,112 @@ test('R-3.5.3 惯性：已生效的命令在下一帧以 units[].active 下发',
   assert.equal(view.units[0].active.type, 'overwatch', '非移动命令同样下发 active');
   assert.equal(view.units[0].active.steps_left, 0, '非移动命令没有剩余路径');
 });
+
+// ---------------------------------------------------------------------------
+// 回归：M3 修复项
+// ---------------------------------------------------------------------------
+
+test('R-2.9：干扰区内的无人机在下回合被迫向外挪 1 格', () => {
+  const map = flatMap({ cols: 20, rows: 20 });
+  const j = jammer({ id: 'r-jam', side: 'red', pos: [12, 10], on: true });
+  const op = operator({ id: 'b-op', side: 'blue', pos: [5, 5], controls: 'test_uav' });
+  const uav = airborneUav({ id: 'b-uav', side: 'blue', pos: [10, 10], operatorId: 'b-op', endurance: 6 });
+  const engine = engineWith(map, [op, uav], [j], 7);
+
+  step(engine);
+  assert.deepEqual(engine.byId.get('b-uav').pos, [10, 10], 'T1 刚被干扰，本回合不移动');
+
+  const res = step(engine);
+  const pos = engine.byId.get('b-uav').pos;
+  assert.notDeepEqual(pos, [10, 10], 'T2 应被迫向外挪 1 格');
+  assert.ok(res.events.some((e) => e.type === 'uav_forced_out'), '应产生 uav_forced_out 事件');
+  assert.equal(distance(pos, [12, 10]), 3, '外移后与干扰机距离应 +1');
+});
+
+test('R-9.3：abort 只能撤销本方的任务', () => {
+  const map = flatMap({ cols: 10, rows: 10 });
+  const bArty = artyUnit({ id: 'b-arty', side: 'blue', pos: [2, 2], ammo: { he: 24 } });
+  const rArty = artyUnit({ id: 'r-arty', side: 'red', pos: [8, 8], ammo: { he: 24 } });
+  const engine = engineWith(map, [bArty], [rArty], 3);
+  engine.missions.push({
+    id: 'b-m1', order_id: 'shared-1', side: 'blue', shooter: 'b-arty',
+    kind: 'indirect', rounds: 3, arriveTurn: 99, aim: [8, 8],
+  });
+
+  step(engine, { orders: [] }, { orders: [{ id: 'a-red', unit: 'r-arty', type: 'abort', order_id: 'shared-1' }] });
+  assert.equal(engine.missions.length, 1, '敌方无法撤销本方任务');
+
+  // 无营部时 C2 延迟可能 >1，本方 abort 需要等到 promoteFree 落到才生效
+  step(engine, { orders: [{ id: 'a-blue', unit: 'b-arty', type: 'abort', order_id: 'shared-1' }] }, { orders: [] });
+  for (let i = 0; i < 5 && engine.missions.length > 0; i += 1) step(engine);
+  assert.equal(engine.missions.length, 0, '本方可以撤销自己的任务');
+  assert.equal(engine.byId.get('b-arty').ammo.he, 27, '撤销后返还 3 发 HE');
+});
+
+test('R-4.8：strike_radar 不接受本方雷达', () => {
+  const map = flatMap({ cols: 10, rows: 10 });
+  const engine = createEngine({
+    map,
+    blue: [hq({ id: 'b-hq', side: 'blue', pos: [2, 2] })],
+    red: [],
+    seed: 5,
+    config: { radars: [{ id: 'CBR-B1', side: 'blue' }, { id: 'CBR-R1', side: 'red' }] },
+  });
+
+  const own = submitOrders(engine, 'blue', {
+    orders: [{ id: 's-own', unit: 'b-hq', type: 'strike_radar', radar_id: 'CBR-B1' }],
+  });
+  assert.equal(own.rejected.length, 1);
+  assert.equal(own.rejected[0].reason, 'RADAR_GONE');
+
+  const foe = submitOrders(engine, 'blue', {
+    orders: [{ id: 's-foe', unit: 'b-hq', type: 'strike_radar', radar_id: 'CBR-R1' }],
+  });
+  assert.deepEqual(foe.rejected, [], '敌方雷达仍可点名');
+});
+
+test('R-4.6：被拒绝的间瞄命令不扣弹、不产生任务', () => {
+  const map = flatMap({ cols: 40, rows: 40 });
+  const arty = artyUnit({ id: 'b-arty', side: 'blue', pos: [2, 2], ammo: { he: 24 } });
+  arty.weapons[0].range_m = 1000; // 10 格，目标在 36 格外
+  const engine = engineWith(map, [arty], [], 3);
+  engine.intel.blue.push({
+    id: 'i-x', side: 'blue', level: 'L1', source: 'ew_detect', target_id: 'r-x',
+    approx_pos: [38, 38], true_pos: [38, 38], deviation: 0, dir: 0,
+    created_turn: 1, expires_turn: 9,
+  });
+
+  const res = step(engine, {
+    orders: [{
+      id: 'fire-1', unit: 'b-arty', type: 'indirect_fire', ammo: 'he', rounds: 2,
+      indication: { level: 'L1', intel_id: 'i-x' },
+    }],
+  });
+
+  assert.equal(engine.byId.get('b-arty').ammo.he, 24, '被拒绝不应扣弹');
+  assert.equal(engine.missions.length, 0, '被拒绝不应产生任务');
+  assert.ok(
+    res.events.some((e) => e.type === 'reject' && e.reason === 'OUT_OF_RANGE'),
+    '应回执 OUT_OF_RANGE',
+  );
+});
+
+test('R-3.4：开机中的电战目标不会吃到「无线电静默 + 机动」修正', () => {
+  const build = (moved) => {
+    const map = flatMap({ cols: 30, rows: 30 });
+    const det = detector({ id: 'b-det', side: 'blue', pos: [11, 10], on: true });
+    const jam = jammer({ id: 'r-jam', side: 'red', pos: [10, 10], on: true });
+    const engine = engineWith(map, [det], [jam], 11);
+    engine.byId.get('r-jam').movedThisTurn = moved;
+    step(engine);
+    return engine;
+  };
+
+  const staticEngine = build(false);
+  const movingEngine = build(true);
+  const ia = staticEngine.intel.blue[0];
+  const ib = movingEngine.intel.blue[0];
+  assert.ok(ia && ib, '应各产生 1 条 L1');
+  assert.equal(ia.deviation, ib.deviation, '开机目标移动与否不应改变偏差');
+  assert.equal(ia.dir, ib.dir);
+});
