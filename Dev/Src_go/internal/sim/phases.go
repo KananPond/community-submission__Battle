@@ -661,6 +661,12 @@ func phaseAirDefense(e *Engine) {
 
 	adjudicated := map[string]bool{}
 	for _, r := range resolveAirDefense(e, shooters, uavs, adjudicated) {
+		uav, ok := e.ByID[r.Uav]
+		// 友军裁决不占名额，同一架无人机可能被友军与敌方各裁决一次；
+		// 若前一发已把它打下来，后一发不该再记一条命中事件。
+		if !ok || uav.Destroyed {
+			continue
+		}
 		pushEvent(e, Event{
 			"type": "air_defense", "shooter": r.Shooter, "uav": r.Uav,
 			"range": r.Range, "hit": r.Hit,
@@ -668,9 +674,7 @@ func phaseAirDefense(e *Engine) {
 		if !r.Hit {
 			continue
 		}
-		if uav, ok := e.ByID[r.Uav]; ok && !uav.Destroyed {
-			loseUav(e, uav, "shot_down")
-		}
+		loseUav(e, uav, "shot_down")
 	}
 }
 

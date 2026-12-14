@@ -23,6 +23,7 @@ import {
   isBattalionHq,
 } from '../src/sim/engine.js';
 import { resolveDirectShot, domainOf, penetrationChance, armorFace } from '../src/sim/combat.js';
+import { resolveAirDefense } from '../src/sim/airwar.js';
 import { createScenario } from '../src/sim/scenario.js';
 import { runMatch, scoreSide, adjudicate, gradeOf, checkC1, checkC2 } from '../src/sim/match.js';
 import { SCHEDULE, DEVIATION, HEX_DIRS, UAV, AIR, EW, SCORING, INDIRECT } from '../src/sim/tuning.js';
@@ -1308,6 +1309,53 @@ test('无人机：被防空击落 → 库存 −1，敌方拿到操作组所在�
   } finally {
     AIR.defensePk = saved;
   }
+});
+
+test('对空：敌方优先——己方无人机更近也不能抢走裁决名额（R-4.5）', () => {
+  // 己方无人机在本阵地上空放飞，通常离己方防空更近。若按距离挑目标，己方防空会先把自己的
+  // 无人机裁决掉，占掉「每架无人机每回合最多被裁决 1 次」的名额，敌方无人机当回合反而免疫。
+  const engine = { rng: makeRng(1) };
+  const sam = { id: 'b-sam', side: 'blue', pos: [10, 10] };
+  const own = { id: 'b-op-u1', side: 'blue', pos: [10, 11] }; // 1 格
+  const foe = { id: 'r-op-u1', side: 'red', pos: [10, 13] }; // 3 格
+
+  const shots = resolveAirDefense(engine, [sam], [own, foe], new Set());
+  assert.equal(shots.length, 1, '每单位每回合最多裁决 1 次');
+  assert.equal(shots[0].uav, 'r-op-u1', '应优先裁决敌方无人机');
+  assert.equal(shots[0].range, 3);
+
+  // 覆盖半径内只有友军 → 仍会误伤（友伤保留为设计的一部分）
+  const only = resolveAirDefense(engine, [sam], [own], new Set());
+  assert.equal(only.length, 1);
+  assert.equal(only[0].uav, 'b-op-u1', '无敌方目标时才打友军');
+});
+
+test('对空：友军裁决不占名额——己方防空打过，敌方防空仍能打（R-4.5）', () => {
+  // 否则己方防空可以靠抢先开火把己方无人机"护"下来：友伤从代价变成护盾。
+  const engine = { rng: makeRng(1) };
+  const bAd = { id: 'b-ad', side: 'blue', pos: [10, 10] };
+  const rAd = { id: 'r-ad', side: 'red', pos: [10, 12] };
+  const own = { id: 'b-op-u1', side: 'blue', pos: [10, 11] }; // 两台防空都够得着
+  const foe = { id: 'r-op-u1', side: 'red', pos: [25, 25] }; // 谁都不打它
+
+  const adjudicated = new Set();
+  const shots = resolveAirDefense(engine, [bAd, rAd], [own, foe], adjudicated);
+  const byShooter = Object.fromEntries(shots.map((s) => [s.shooter, s.uav]));
+
+  assert.equal(byShooter['b-ad'], 'b-op-u1', '蓝方防空范围内无敌方无人机 → 打己方无人机');
+  assert.equal(byShooter['r-ad'], 'b-op-u1', '友军裁决不该占名额，红方防空仍能打它');
+  assert.ok(adjudicated.has('b-op-u1'), '敌方裁决写入名额');
+  assert.ok(!adjudicated.has('r-op-u1'), '没被裁决的不该进名额');
+});
+
+test('对空：友军之间仍去重——两台己方防空不会围着同一架己方无人机打', () => {
+  const engine = { rng: makeRng(1) };
+  const ad1 = { id: 'b-ad1', side: 'blue', pos: [10, 10] };
+  const ad2 = { id: 'b-ad2', side: 'blue', pos: [10, 12] };
+  const own = { id: 'b-op-u1', side: 'blue', pos: [10, 11] };
+
+  const shots = resolveAirDefense(engine, [ad1, ad2], [own], new Set());
+  assert.equal(shots.length, 1, '友军之间应去重');
 });
 
 test('无人机：没有 sam 武器不能下达 air_defense（NO_AD_WEAPON）', () => {

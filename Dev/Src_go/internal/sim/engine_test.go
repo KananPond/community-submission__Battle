@@ -1489,6 +1489,123 @@ func TestRadarStrikeGuarantee(t *testing.T) {
 	}
 }
 
+// R-4.5：对空裁决**敌方优先**。己方无人机通常在本阵地上空放飞、离己方防空更近，
+// 若按距离挑会先把自己的无人机裁决掉，占掉「每架无人机每回合最多被裁决 1 次」的名额，
+// 敌方无人机反而当回合免疫——友伤就从代价变成了护盾。
+func TestAirDefensePrefersEnemy(t *testing.T) {
+	m := flatMap(30, 30)
+	sam := 500
+	ad := tankUnit("b-ad", protocol.SideBlue, protocol.Pos{10, 10})
+	ad.Weapons = []Weapon{{ID: "w_sam", Kind: "sam", RangeM: 6000, PenMM: &sam, Count: 1}}
+	op := operatorUnit("b-op", protocol.SideBlue, protocol.Pos{2, 2}, "uav-m1")
+	rop := operatorUnit("r-op", protocol.SideRed, protocol.Pos{28, 28}, "uav-m1")
+	end := 6
+	mkUav := func(id, side string, pos protocol.Pos, operator string) *Unit {
+		return &Unit{
+			ID: id, Side: side, Kind: "uav-m1", Pos: pos, Class: "recon",
+			IsUav: true, Operator: operator, Weapons: []Weapon{}, Ammo: map[string]int{},
+			EnduranceLeft: &end,
+		}
+	}
+	// 己方无人机 1 格，敌方无人机 3 格——都在 6 格覆盖半径内
+	own := mkUav("b-op-u1", protocol.SideBlue, protocol.Pos{10, 11}, "b-op")
+	foe := mkUav("r-op-u1", protocol.SideRed, protocol.Pos{10, 13}, "r-op")
+
+	e := NewEngine(m, []*Unit{ad, op, own}, []*Unit{rop, foe}, 5, EngineConfig{
+		UavStock: map[string]map[string]int{
+			protocol.SideBlue: {"uav-m1": 1}, protocol.SideRed: {"uav-m1": 1},
+		},
+	})
+
+	shots := resolveAirDefense(e,
+		[]*Unit{e.ByID["b-ad"]},
+		[]*Unit{e.ByID["b-op-u1"], e.ByID["r-op-u1"]},
+		map[string]bool{})
+	if len(shots) != 1 {
+		t.Fatalf("每单位每回合最多裁决 1 次，实际 %d 次", len(shots))
+	}
+	if shots[0].Uav != "r-op-u1" {
+		t.Errorf("应优先裁决敌方无人机 r-op-u1（3 格），实际 %s（%d 格）", shots[0].Uav, shots[0].Range)
+	}
+
+	// 覆盖半径内只有友军无人机 → 仍会误伤（友伤保留为设计的一部分）
+	only := resolveAirDefense(e, []*Unit{e.ByID["b-ad"]}, []*Unit{e.ByID["b-op-u1"]}, map[string]bool{})
+	if len(only) != 1 || only[0].Uav != "b-op-u1" {
+		t.Errorf("无敌方目标时应裁决友军无人机，实际 %+v", only)
+	}
+}
+
+// R-4.5：**友军裁决不占名额**。己方防空打过一架己方无人机之后，敌方防空照样能裁决它——
+// 否则己方防空仍能靠抢先开火把它"护"下来（友伤从代价变成护盾）。
+func TestFriendlyAdjudicationTakesNoSlot(t *testing.T) {
+	m := flatMap(30, 30)
+	sam := 500
+	mkAD := func(id, side string, pos protocol.Pos) *Unit {
+		u := tankUnit(id, side, pos)
+		u.Weapons = []Weapon{{ID: "w_sam", Kind: "sam", RangeM: 6000, PenMM: &sam, Count: 1}}
+		return u
+	}
+	end := 6
+	mkUav := func(id, side string, pos protocol.Pos, operator string) *Unit {
+		return &Unit{
+			ID: id, Side: side, Kind: "uav-m1", Pos: pos, Class: "recon",
+			IsUav: true, Operator: operator, Weapons: []Weapon{}, Ammo: map[string]int{},
+			EnduranceLeft: &end,
+		}
+	}
+	bad := mkAD("b-ad", protocol.SideBlue, protocol.Pos{10, 10})
+	rad := mkAD("r-ad", protocol.SideRed, protocol.Pos{10, 12})
+	bop := operatorUnit("b-op", protocol.SideBlue, protocol.Pos{2, 2}, "uav-m1")
+	rop := operatorUnit("r-op", protocol.SideRed, protocol.Pos{28, 28}, "uav-m1")
+	// 蓝方无人机在两台防空射程内；红方无人机在很远的地方（谁都不打它）
+	buav := mkUav("b-op-u1", protocol.SideBlue, protocol.Pos{10, 11}, "b-op")
+	ruav := mkUav("r-op-u1", protocol.SideRed, protocol.Pos{25, 25}, "r-op")
+
+	e := NewEngine(m, []*Unit{bad, bop, buav}, []*Unit{rad, rop, ruav}, 5, EngineConfig{
+		UavStock: map[string]map[string]int{
+			protocol.SideBlue: {"uav-m1": 1}, protocol.SideRed: {"uav-m1": 1},
+		},
+	})
+
+	adjudicated := map[string]bool{}
+	shots := resolveAirDefense(e,
+		[]*Unit{e.ByID["b-ad"], e.ByID["r-ad"]},
+		[]*Unit{e.ByID["b-op-u1"], e.ByID["r-op-u1"]},
+		adjudicated)
+
+	byShooter := map[string]string{}
+	for _, s := range shots {
+		byShooter[s.Shooter] = s.Uav
+	}
+	// 蓝方防空范围内无敌方无人机 → 打己方无人机
+	if byShooter["b-ad"] != "b-op-u1" {
+		t.Fatalf("蓝方防空应裁决己方无人机 b-op-u1，实际 %q", byShooter["b-ad"])
+	}
+	// 关键：红方防空仍能裁决这架已被友军打过的无人机
+	if byShooter["r-ad"] != "b-op-u1" {
+		t.Errorf("友军裁决不该占名额：红方防空应仍能裁决 b-op-u1，实际 %q", byShooter["r-ad"])
+	}
+	if !adjudicated["b-op-u1"] {
+		t.Error("敌方裁决应写入 adjudicated 名额")
+	}
+	if adjudicated["r-op-u1"] {
+		t.Error("没被裁决的无人机不该出现在 adjudicated")
+	}
+
+	// 友军之间仍去重：两台蓝方防空不会围着同一架己方无人机打
+	e2 := NewEngine(m,
+		[]*Unit{mkAD("b-ad1", protocol.SideBlue, protocol.Pos{10, 10}),
+			mkAD("b-ad2", protocol.SideBlue, protocol.Pos{10, 12}),
+			bop, mkUav("b-op-u1", protocol.SideBlue, protocol.Pos{10, 11}, "b-op")},
+		nil, 5, EngineConfig{UavStock: map[string]map[string]int{protocol.SideBlue: {"uav-m1": 1}}})
+	twice := resolveAirDefense(e2,
+		[]*Unit{e2.ByID["b-ad1"], e2.ByID["b-ad2"]},
+		[]*Unit{e2.ByID["b-op-u1"]}, map[string]bool{})
+	if len(twice) != 1 {
+		t.Errorf("友军之间应去重，两台防空只该打 1 次，实际 %d 次", len(twice))
+	}
+}
+
 // R-2.9：开机干扰机对敌方形成半径 EW.JamRadius 的禁飞区；每回合只能切一次。
 func TestEwNoFlyZone(t *testing.T) {
 	m := flatMap(30, 30)

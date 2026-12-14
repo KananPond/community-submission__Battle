@@ -168,29 +168,55 @@ export function resolveRadarDestroy(engine, radar, controlMod = 0, priorSorties 
 }
 
 /**
- * 对空裁决（R-4.5）：移动相位结束时，每个 `air_defense` 单位对范围内的一架敌方无人机掷一次。
+ * 对空裁决（R-4.5）：移动相位结束时，每个 `air_defense` 单位对范围内的一架无人机掷一次。
  *
- * 「每单位每回合最多裁决 1 次；每架无人机每回合最多被裁决 1 次」——
- * 所以每台防空车挑**最近**的一架还没被裁决过的无人机（并列按 id 升序）。
+ * **目标优先级：敌方优先**。射程内有敌方无人机就一定打敌方；没有敌方目标时才可能误伤友军。
+ * 不能只按距离挑：己方无人机通常在本阵地上空放飞、离己方防空更近，按距离选会先把自己的
+ * 无人机裁决掉，占掉「每架无人机每回合最多被裁决 1 次」的名额，敌方无人机反而当回合免疫。
+ *
+ * **友军裁决不占名额**：`adjudicated` 只记敌方裁决。己方防空打过一架己方无人机之后，
+ * 敌方防空照样能裁决它——否则己方防空仍能靠抢先开火把它"护"下来。
+ * 友军之间另用 `friendlyDone` 去重，同一架己方无人机不会被多台己方防空反复打。
+ *
+ * 「每单位每回合最多裁决 1 次」不变；「每架无人机每回合最多被裁决 1 次」按**敌我各算一次**。
  *
  * @returns {{shooter:string, uav:string, range:number, hit:boolean}[]}
  */
 export function resolveAirDefense(engine, shooters, uavs, adjudicated) {
   const out = [];
+  // friendlyDone 只约束友军之间的重复裁决，不进 adjudicated、不占名额。
+  const friendlyDone = new Set();
   for (const s of shooters) {
     let best = null;
     let bestD = Infinity;
+    let bestRank = 0;
     for (const u of uavs) {
-      if (adjudicated.has(u.id)) continue;
+      const enemy = u.side !== s.side;
+      // 敌方裁决占名额；友军裁决只防友军自己重复打同一架
+      if (enemy) {
+        if (adjudicated.has(u.id)) continue;
+      } else if (friendlyDone.has(u.id) || adjudicated.has(u.id)) {
+        // 已被己方防空打过，或敌方已经裁决过（不必再补一发）→ 跳过
+        continue;
+      }
       const d = distance(s.pos, u.pos);
       if (d > AIR.defenseRadius) continue;
-      if (d < bestD || (d === bestD && u.id < best.id)) {
+      // rank 越小越优先：0 = 敌方，1 = 友军
+      const rank = enemy ? 0 : 1;
+      let better = false;
+      if (best === null) better = true;
+      else if (rank !== bestRank) better = rank < bestRank;
+      else if (d !== bestD) better = d < bestD;
+      else better = u.id < best.id;
+      if (better) {
         best = u;
         bestD = d;
+        bestRank = rank;
       }
     }
     if (!best) continue;
-    adjudicated.add(best.id);
+    if (best.side !== s.side) adjudicated.add(best.id);
+    else friendlyDone.add(best.id);
     const hit = engine.rng.chance(AIR.defensePk);
     out.push({ shooter: s.id, uav: best.id, range: bestD, hit });
   }

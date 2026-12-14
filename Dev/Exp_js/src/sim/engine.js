@@ -1103,10 +1103,13 @@ function phaseAirDefense(engine) {
   const adjudicated = new Set();
   const rolls = resolveAirDefense(engine, shooters, uavs, adjudicated);
   for (const r of rolls) {
+    const uav = engine.byId.get(r.uav);
+    // 友军裁决不占名额，同一架无人机可能被友军与敌方各裁决一次；
+    // 若前一发已把它打下来，后一发不该再记一条命中事件。
+    if (!uav || uav.destroyed) continue;
     pushEvent(engine, { type: 'air_defense', shooter: r.shooter, uav: r.uav, range: r.range, hit: r.hit });
     if (!r.hit) continue;
-    const uav = engine.byId.get(r.uav);
-    if (uav && !uav.destroyed) loseUav(engine, uav, 'shot_down');
+    loseUav(engine, uav, 'shot_down');
   }
 }
 
