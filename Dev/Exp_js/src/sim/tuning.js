@@ -18,13 +18,17 @@ export const TUNED = Object.freeze({
 });
 
 /**
- * 回合结构（R-7.1：3 个阶段，每阶段回合数【待标定】，建议 12）。
+ * 回合结构（R-7.1：一局 60 回合，3 个阶段 × 20 回合）。
+ * 阶段只是赛程分段——不重置状态、**不参与计分**（R-7.1），计分只在第 60 回合结束后结算一次。
  */
 export const SCHEDULE = {
   stages: 3,
-  turnsPerStage: 12,
-  /** 阶段权重 1/2/3 递增（R-7.1，规则给定） */
-  stageWeight: [1, 2, 3],
+  turnsPerStage: 20,
+};
+
+/** 进场区（R-1.5）：南北缘各 6 行。 */
+export const DEPLOY = {
+  entryRows: 6,
 };
 
 /**
@@ -70,6 +74,8 @@ export const DETECTION = {
   memoryTurns: 3,
   /** R-2.7 隐蔽：只有同格或相邻能发现 */
   concealedOpticRange: 2,
+  /** R-2.9 顶部遮蔽：`air` 传感器看不到这些格内部 */
+  airBlindTerrain: ['U', 'F'],
 };
 
 /**
@@ -208,24 +214,222 @@ export const COHESION = {
 };
 
 /**
+ * 目标指示（R-1.4.7）。
+ * L1 = 两层偏差（探测 + 投送），L2 = 一层偏差（仅投送）。
+ */
+export const INDICATION = {
+  /** L1 有效期：生成回合 + 1（只本回合有效） */
+  l1Ttl: 1,
+  /** L2 有效期：生成回合 + 2（标定当回合 + 下一回合） */
+  l2Ttl: 2,
+  /** R-2.9 无人机被击落暴露的操作组 L2：expires_turn = 当回合 + 1 */
+  uavLossTtl: 1,
+  /** R-1.4.7 ④：目标在 U / F 格内且距离 > 1 时无法精确定位 */
+  l2BlindTerrain: ['U', 'F'],
+  l2BlindExemptRange: 1,
+};
+
+/**
+ * 落点偏差（R-3.4 表 1 / 表 2）。**照抄规则表，不许改数**。
+ * 下标 = 2d6 − 2（2d6 取值 2..12）。
+ */
+export const DEVIATION = {
+  /** 表 1：概略定位偏差——情报生成时掷 */
+  locate: {
+    table: [0, 0, 1, 1, 2, 2, 2, 3, 3, 4, 5],
+    mods: {
+      /** 情报来源是反炮兵雷达（固定阵位、基线长、功率大） */
+      cbRadar: -1,
+      /** 情报来源是电磁探测组（便携、低功率） */
+      ewDetect: 1,
+      /** 目标本回合刚开火 / 刚开机（强信号） */
+      justEmitted: -1,
+      /** 目标已连续 2 回合以上未发射 / 未开机（弱信号） */
+      weakSignal: 1,
+      /** 探测方与目标之间有地形遮蔽（山脊、建筑群） */
+      terrainMasked: 1,
+      /** 两个以上探测组交叉定位 */
+      crossFix: -1,
+      /** 目标实施了无线电静默 + 机动 */
+      silentManeuver: 1,
+      /** 雷达处于受损状态（R-4.8） */
+      radarDamaged: 1,
+    },
+    /** 「连续 2 回合以上未发射」= 距上次发射 ≥ 2 回合 */
+    weakSignalTurns: 2,
+  },
+  /** 表 2：弹药投送偏差——落点结算时掷 */
+  delivery: {
+    table: [0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3],
+    mods: {
+      /** 空袭（以精确制导弹药为主） */
+      airStrike: -1,
+      /** 无制导火箭弹 / 普通高爆弹（炮兵间瞄） */
+      artillery: 1,
+      /** 观测员在落点 3 格内且有通视（弹着校正） */
+      observerCorrection: -1,
+      /** 落点区有浓烟 / 扬尘 / 强电磁干扰 */
+      interference: 1,
+      /** 炮组连续射击同一目标（已校射，第 2 次及以后） */
+      repeatFire: -1,
+      /** 首次对该区域射击（未校射） */
+      firstFire: 0,
+    },
+    /** 弹着校正：观测员距瞄准点 ≤ 3 格且有通视 */
+    observerRadius: 3,
+    /** 强电磁干扰：瞄准点 2 格内有敌方开机干扰组 */
+    jamRadius: 2,
+  },
+};
+
+/**
+ * 六个方向（R-3.4「方向」）：掷 1d6 → `1` 正上 · `2` 右上 · `3` 右下 · `4` 正下 · `5` 左下 · `6` 左上。
+ *
+ * 向量按**列奇偶**分两套：平顶六角、奇数列向北偏半格（见 `protocol/hex.js` 的 neighbors()），
+ * 所以「右上」在偶数列是 `[+1, 0]`、在奇数列是 `[+1, +1]`。下标 = 骰点 − 1。
+ */
+export const HEX_DIRS = Object.freeze({
+  even: Object.freeze([
+    [0, 1],
+    [1, 0],
+    [1, -1],
+    [0, -1],
+    [-1, -1],
+    [-1, 0],
+  ]),
+  odd: Object.freeze([
+    [0, 1],
+    [1, 1],
+    [1, 0],
+    [0, -1],
+    [-1, 0],
+    [-1, 1],
+  ]),
+});
+
+/**
+ * 电子战（R-2.9）。
+ */
+export const EW = {
+  /** 开机干扰组的禁飞区半径：2 格 = 中心 + 6 + 12 = 19 格 */
+  jamRadius: 2,
+  jamHexes: 19,
+  /** 开机探测组的探测范围 */
+  detectRange: 8,
+  /** 两个以上开机探测组覆盖同一目标 → 概略偏差 −1 格 */
+  crossFixMod: -1,
+};
+
+/**
+ * 无人机（R-2.9）。
+ */
+export const UAV = {
+  /** 机动：小型 6 格 / 中大型 10 格 */
+  mp: { small: 6, medium: 10 },
+  /** 滞空：小型 3 回合 / 中大型 6 回合 */
+  endurance: { small: 3, medium: 6 },
+  /** 返航后操作组整备回合数 */
+  refitTurns: 1,
+  /** 顶部遮蔽：看不到这些格内部（R-2.9，与 DETECTION.airBlindTerrain 同源） */
+  topCover: ['U', 'F'],
+  /**
+   * 小型机的判定口径（RULES 未逐型号给定，按 catalog 的角色 / 特性区分）。
+   * `role = recon_uav`（手抛 / 班用）或 `special` 含 `hand_launched` → 小型；其余按中大型。
+   */
+  smallRoles: ['recon_uav'],
+  smallSpecials: ['hand_launched'],
+};
+
+/**
+ * 空袭与制空（R-4.5 / R-4.9）。
+ */
+export const AIR = {
+  /** 每方每回合最多 1 架次（空袭与拔雷达合计） */
+  sortiesPerTurn: 1,
+  /** 单机冷却 3 回合：使用当回合 + 之后 3 回合 = 4 回合一轮 */
+  cooldown: 3,
+  /** 默认战机池规模 */
+  defaultPool: 2,
+  /** 默认 ACM */
+  defaultAcm: 55,
+  /** 重载对地挂载恒定 −5（空袭与拔雷达都是对地挂载） */
+  groundLoadMod: -5,
+  /** 敌方每损失 1 架拦截机 → 敌方 ACM −5 */
+  acmPerLostInterceptor: -5,
+  /** 「摧毁 + 附带战果」：敌方下次制空检定 ACM −5 */
+  bonusAcmPenalty: 5,
+  /** 阶段一制空检定分档（D = 敌方总分 − 我方总分），照抄 R-4.9（5.4 表） */
+  controlBands: Object.freeze([
+    Object.freeze({ min: 100, max: Infinity, result: 'own_fumble', destroyMod: 0 }),
+    Object.freeze({ min: 1, max: 99, result: 'intercepted', destroyMod: 0 }),
+    Object.freeze({ min: 0, max: 0, result: 'scrape', destroyMod: -1 }),
+    Object.freeze({ min: -29, max: -1, result: 'barely', destroyMod: 0 }),
+    Object.freeze({ min: -69, max: -30, result: 'normal', destroyMod: 0 }),
+    Object.freeze({ min: -99, max: -70, result: 'advantage', destroyMod: 1 }),
+    Object.freeze({ min: -Infinity, max: -100, result: 'enemy_fumble', destroyMod: 2 }),
+  ]),
+  /** 阶段二摧毁雷达检定：基础目标值 8+ */
+  destroyTarget: 8,
+  destroyBands: Object.freeze({ miss: 5, damaged: 7, destroyed: 9 }),
+  destroyMods: Object.freeze({
+    /** 制空：优势突防（D ≤ −70） */
+    advantage: 1,
+    /** 制空：敌方大失败（D ≤ −100） */
+    enemyFumble: 2,
+    /** 制空：擦身而过（D = 0） */
+    scrape: -1,
+    /** 反辐射弹药（strike_radar 恒定携带） */
+    antiRadiation: 2,
+    /** 同一雷达已被攻击 1 次 */
+    repeat1: 1,
+    /** 同一雷达已被攻击 2 次及以上 */
+    repeat2: 2,
+    /** 雷达为机动式（config `mobile`） */
+    mobile: -1,
+    /** 雷达有伪装网 / 假目标（config `camouflaged`） */
+    camouflaged: -1,
+  }),
+  /** 对空（R-4.5）：覆盖半径与命中率 */
+  defenseRadius: 6,
+  defensePk: 0.35,
+  /** 列偏移（R-3.4）：空袭的 Pk 乘数，每列 ±25% */
+  columnShift: Object.freeze({ hard: 1.25, soft: 0.75, facility: 1.5 }),
+  /** 固定设施 / 指挥所（+2 列）：营部、连部、干扰组、探测组、操作组 */
+  facilityRoles: ['battalion_hq', 'company_hq', 'ew_jammer', 'ew_detector', 'uav_operator'],
+};
+
+/**
+ * 反炮兵雷达（R-4.8）。
+ */
+export const RADAR = {
+  /** 4 架次保底：累计满 4 个架次必摧毁 */
+  guaranteeSorties: 4,
+  /** 受损 → 捕获偏差 +1 格 */
+  damagedDeviationMod: 1,
+  /** 捕获来源修正 −1（R-3.4 表 1） */
+  sourceMod: -1,
+};
+
+/**
  * 间瞄 / 空袭（R-3.4 / R-4.5）。
+ *
+ * v0.11 起**不再有散布模型**——落点由 `DEVIATION` 的双层偏差决定。
  */
 export const INDIRECT = {
-  /** 落点散布：以目标格为中心的偏移半径（格）。TBD */
-  scatter: 1,
-  /** 散布概率权重：命中目标格 / 偏 1 格 */
-  scatterBias: 0.6,
-  /** 溅射半径（格） */
+  /** 常规炮击覆盖模板：中心 + 6 邻共 7 格 */
   splashRadius: 1,
-  /** 溅射毁伤乘数 */
+  /** 邻格 Pk ×0.5 */
   splashFactor: 0.5,
   /** 单发命中概率（齐射按 1-(1-p)^n 合成）。TBD */
   roundPk: 0.22,
-  /** 空袭：半径更大、单发威力更高 */
-  air: { splashRadius: 2, roundPk: 0.35, sorties: 2 },
+  /**
+   * 空袭：**毁伤仅中心格**，压制仍覆盖 7 格（R-3.4 覆盖模板表）。
+   * v0.10 的 `splashRadius: 2` 是占位值，已按规则改掉。
+   */
+  air: { damageRadius: 0, suppressionRadius: 1, roundPk: 0.35 },
   /** 烟幕持续回合（R-4.6【待标定】） */
   smokeTurns: 3,
-  /** 友伤预测半径 = 溅射半径 */
+  /** 友伤预测半径 = 覆盖半径 */
   ffWarningRadius: 1,
   /** 友伤实际发生概率系数 */
   ffDamage: 0.6,
@@ -251,25 +455,38 @@ export const C2 = {
 };
 
 /**
- * 胜负与计分（R-7.2）。
+ * 胜负与计分（R-7.3 / R-7.4 / R-7.5 / R-7.6）。**分值照抄 R-7.4，不许改数**。
  */
 export const SCORING = {
-  /** 阶段结束的 6 个战争目标 */
-  objectiveMajority: 3, // 5 个点里的半数
-  /** 歼敌阈值【待标定】R-7.2 */
-  killEqThreshold: 2.0,
-  killLeadThreshold: 1.5,
-  /**
-   * 「歼敌 3：致溃散达标」的阈值，按阶段计（R-7.2）。
-   *
-   * 20 张图 × 3 组对阵（60 局）实测，同一批对局按不同阈值重算区分度：
-   *   阈值 2 → 双方都达标 67% / 仅一方 22% / 都没 12%   ← 目标白送
-   *   阈值 4 → 双方都达标 32% / 仅一方 31% / 都没 37%   ← 三分最匀
-   *   阈值 5 → 双方都达标 14% / 仅一方 34% / 都没 52%
-   * 取 4。注意这是用 `bots/simple.js` 打出来的，选手的真实 bot 更保守，需复测。
-   */
-  routThreshold: 4,
-  /** 剩余战力 = 单位点数 × 凝聚力系数（R-7.4） */
+  /** 控点分（R-1.3 / R-7.4），按 `kind` 取 */
+  objective: { core: 30, edge: 15, hub: 12, height: 8 },
+  /** 体系分 */
+  system: { radar: 25, jammer: 10, detector: 8, operator: 8, enemyFighter: 20 },
+  /** 资源保存分 */
+  preserve: { fighter: 10, battery: 5, uavPair: 3 },
+  /** 情报分 */
+  intel: { surveillance: 6, surveillanceTurns: 3, designatedStrike: 5 },
+  /** 减分（负值） */
+  penalty: { infantry: -3, armor: -5, fighter: -15, battery: -8 },
+  /** 胜负等级阈值（R-7.6，分差 = 己方 − 敌方） */
+  grade: { decisive: 60, tactical: 30, marginal: 10, drawAbs: 9 },
+  /** 妥协胜利（R-7.5） */
+  compromise: {
+    /** C1：敌方炮兵算子损失 ≥ 2/3 */
+    c1ArtyLossRatio: 2 / 3,
+    /** C2：战机池 / 无人机库存 / 炮组全部低于初始值的 1/3 */
+    c2Ratio: 1 / 3,
+    /** C3：双方控点分差 < 10 */
+    c3ObjectiveDiff: 10,
+  },
+  /** 即时胜利（R-7.3） */
+  victory: {
+    /** V4：连续 3 回合控制全部 `core` 类目标点 */
+    coreHoldTurns: 3,
+    /** V3：己方仍保有 ≥2 架可用战机 */
+    minOwnFighters: 2,
+  },
+  /** 剩余战力 = 单位点数 × 凝聚力系数（仅用于展示，不参与 R-7.4 计分） */
   cohesionFactor: { formed: 1, shaken: 0.6, rout: 0.2 },
 };
 

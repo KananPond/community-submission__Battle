@@ -76,6 +76,8 @@ type Platform struct {
 	Mobility   Mobility       `json:"mobility"`
 	Special    []string       `json:"special"`
 	Supply     map[string]int `json:"supply"`
+	// Controls 是操作组能放飞的无人机型号 id（role: uav_operator 才有）。
+	Controls   string         `json:"controls"`
 	Confidence string         `json:"confidence"`
 	Source     string         `json:"source"`
 }

@@ -5,7 +5,7 @@
  * 补给是否相邻）。不传 state 则只做结构检查。
  */
 
-import { ORDER_TYPE, AMMO_TYPE, POSTURE, isEnum, enumHint } from './enums.js';
+import { ORDER_TYPE, AMMO_TYPE, POSTURE, INTEL_LEVEL, isEnum, enumHint } from './enums.js';
 import { ERR, Errors, check, isPlainObject, isInt } from './errors.js';
 import { PROTOCOL_VERSION, GRID, MAX_SUPPLY_TARGETS } from './version.js';
 import { inBounds, isAdjacent, isContiguousPath, fmt } from './hex.js';
@@ -16,19 +16,23 @@ const HQ_SUPPLY_TARGETS = 1;
 /**
  * R-2.6 的主行动集合：一个基层单位每回合只能选其中一项。
  *
+ * v2 调整：`air_strike` 移出（改由营部下达、不占主行动）；新增 `launch_uav`（操作组主行动）
+ * 与 `air_defense`（占主行动，需 sam 类武器）。`ew_toggle` / `strike_radar` / `abort` 同样不占主行动。
+ *
  * 表里没列 `posture`（切换战斗态，R-2.5）与 `abort`（撤销未结算任务），
  * 这两个不占主行动名额，否则会出现「开火后不能切战斗态」这种反直觉结果。
- * `indirect_fire` 不在表内，但它是炮兵的开火，move-or-fire 同样适用，故一并计入。
+ * `indirect_fire` 不在 R-2.6 的表内，但它是炮兵的开火，move-or-fire 同样适用，故一并计入。
  */
 const MAIN_ACTION_TYPES = new Set([
   'move',
   'fire',
   'overwatch',
   'guide',
-  'air_strike',
   'conceal',
   'supply',
   'indirect_fire',
+  'launch_uav',
+  'air_defense',
 ]);
 
 /**
@@ -121,16 +125,28 @@ export function validateOrders(payload, opts = {}) {
       case 'supply':
         validateSupply(o, p, grid, unit, units, errs);
         break;
+      case 'guide':
+        validateGuide(o, p, errs);
+        break;
       case 'indirect_fire':
-        validateIndirect(o, p, grid, errs);
+        validateIndirect(o, p, errs);
         break;
       case 'air_strike':
-        validateTargetPos(o, p, grid, errs);
+        validateAirStrike(o, p, errs);
+        break;
+      case 'strike_radar':
+        validateStrikeRadar(o, p, errs);
+        break;
+      case 'launch_uav':
+        validateLaunchUav(o, p, errs);
+        break;
+      case 'ew_toggle':
+        validateEwToggle(o, p, errs);
+        break;
+      case 'air_defense':
         break;
       case 'posture':
         check(isEnum(o.value, POSTURE), errs, ERR.ENUM, `${p}.value`, `value 必须是 ${enumHint(POSTURE)}`);
-        break;
-      case 'guide':
         break;
       case 'abort':
         if (typeof o.order_id !== 'string' || o.order_id.length === 0) {
@@ -290,8 +306,28 @@ function supplyTargetCap(unit) {
   return MAX_SUPPLY_TARGETS;
 }
 
-function validateIndirect(o, p, grid, errs) {
-  validateTargetPos(o, p, grid, errs);
+/**
+ * 目视标定（R-9.3 / R-1.4.7）。v0.11 起语义是「步兵目视标定，产出 L2 intel」，
+ * 命令上只有 `target`（敌方单位 id）；能不能标定成功（通视 / 距离 / 目标在 U·F 格内）由引擎回执 `L2_BLOCKED`。
+ */
+function validateGuide(o, p, errs) {
+  if (typeof o.target !== 'string' || o.target.length === 0) {
+    errs.add(ERR.MISSING, `${p}.target`, 'guide 需要 target（敌方单位 id）');
+  }
+}
+
+/**
+ * 间瞄（R-9.3 / R-1.4.7）。
+ *
+ * v2 起瞄准点一律取 `indication.intel_id` 对应情报的 `approx_pos`，命令里**不再有 `target_pos`**；
+ * 出现即按畸形命令拒绝——留着它等于默许盲打。烟幕任务（`ammo: "smoke"`）是禁盲打的唯一例外。
+ */
+function validateIndirect(o, p, errs) {
+  rejectTargetPos(o, p, errs);
+  if (o.ammo !== undefined && !isEnum(o.ammo, AMMO_TYPE)) {
+    errs.add(ERR.ENUM, `${p}.ammo`, `ammo 必须是 ${enumHint(AMMO_TYPE)}`);
+  }
+  if (o.ammo !== 'smoke') validateIndication(o, p, errs);
   if (!isInt(o.rounds) || o.rounds < 1) {
     errs.add(ERR.RANGE, `${p}.rounds`, 'rounds 必须是 ≥1 的整数（R-4.6）');
   }
@@ -303,12 +339,63 @@ function validateIndirect(o, p, grid, errs) {
   }
 }
 
-function validateTargetPos(o, p, grid, errs) {
-  if (!Array.isArray(o.target_pos) || o.target_pos.length !== 2 || !o.target_pos.every(isInt)) {
-    errs.add(ERR.TYPE, `${p}.target_pos`, 'target_pos 必须是 [col, row]');
+/**
+ * 空袭（R-9.3 / R-4.5）。营部身份、架次与冷却由引擎判（`NOT_HQ` / `NO_SORTIE` / `AIR_COOLDOWN`），
+ * 协议层只管形状：必带 `indication`，且同样不接受 `target_pos`。
+ * 烟幕豁免只属于间瞄（R-1.4.7「唯一例外」），空袭没有这个口子。
+ */
+function validateAirStrike(o, p, errs) {
+  rejectTargetPos(o, p, errs);
+  validateIndication(o, p, errs);
+}
+
+/** 拔雷达（R-9.3 / R-4.8）：不需要 indication，只要指明哪座雷达。 */
+function validateStrikeRadar(o, p, errs) {
+  if (typeof o.radar_id !== 'string' || o.radar_id.length === 0) {
+    errs.add(ERR.MISSING, `${p}.radar_id`, 'strike_radar 需要 radar_id');
+  }
+}
+
+/** 放飞无人机（R-9.3 / R-2.9）。库存、整备与 controls 归引擎判（`UAV_*` 回执）。 */
+function validateLaunchUav(o, p, errs) {
+  if (typeof o.model !== 'string' || o.model.length === 0) {
+    errs.add(ERR.MISSING, `${p}.model`, 'launch_uav 需要 model（无人机型号 id）');
+  }
+}
+
+/** 电战开关（R-9.3 / R-2.9）。每组每回合 1 次由引擎回执 `EW_BUSY`。 */
+function validateEwToggle(o, p, errs) {
+  if (typeof o.on !== 'boolean') {
+    errs.add(ERR.MISSING, `${p}.on`, 'ew_toggle 需要 on（布尔值）');
+  }
+}
+
+/** 目标指示（R-1.4.7）：`{level, intel_id}`。情报是否存在、是否过期由引擎回执。 */
+function validateIndication(o, p, errs) {
+  const ind = o.indication;
+  if (ind === undefined || ind === null) {
+    errs.add(ERR.MISSING, `${p}.indication`, '远程打击必须带 indication: {level, intel_id}（禁盲打，R-1.4.7）');
     return;
   }
-  if (!inBounds(o.target_pos, grid)) {
-    errs.add(ERR.RANGE, `${p}.target_pos`, `落点 ${fmt(o.target_pos)} 越界`);
+  if (!isPlainObject(ind)) {
+    errs.add(ERR.TYPE, `${p}.indication`, 'indication 必须是对象 {level, intel_id}');
+    return;
+  }
+  if (!isEnum(ind.level, INTEL_LEVEL)) {
+    errs.add(ERR.ENUM, `${p}.indication.level`, `level 必须是 ${enumHint(INTEL_LEVEL)}`);
+  }
+  if (typeof ind.intel_id !== 'string' || ind.intel_id.length === 0) {
+    errs.add(ERR.MISSING, `${p}.indication.intel_id`, 'indication 缺少 intel_id');
+  }
+}
+
+/** v2 已移除 `target_pos`（R-1.4.7）：出现即畸形命令。 */
+function rejectTargetPos(o, p, errs) {
+  if (o.target_pos !== undefined) {
+    errs.add(
+      ERR.SCHEMA,
+      `${p}.target_pos`,
+      'v2 协议已移除 target_pos：瞄准点取 indication.intel_id 对应情报的 approx_pos（R-1.4.7）',
+    );
   }
 }

@@ -11,7 +11,7 @@
 | M0 工程骨架 | ✅ 完成 | |
 | M1 接口与数据地基 | ✅ 完成 | Go 与 JS 各一份，字段一致；`catalog.json` 逐字节对拍 |
 | M2 模拟核心 | ✅ 完成 | 四相位、C2、迷雾、战斗、解体、间瞄、友伤全部落地；60 局零失败 |
-| M3 裁判与 bot 运行 | 🚧 进行中 | 子进程 bot 已能跑（`internal/bots`），`internal/judge` 的判罚与复核未接 |
+| M3 裁判与 bot 运行 | 🚧 进行中 | 规则草案机制（v0.11）已在 JS 与 Go 两侧落地；子进程 bot 已能跑（`internal/bots`），`internal/judge` 的判罚与复核未接 |
 | M4 编制与平衡 | ⬜ 未开始 | 当前用 `sim` 内置的同档编成 |
 | M5–M8 | ⬜ 未开始 | 回放 / 天梯 / 赛事 / 选手包 |
 
@@ -45,6 +45,9 @@
 - 验收：模板 bot 与基准 bot 能对打一局并出结果。
 - **已完成的部分**：`internal/bots` 的进程内参考 bot 与子进程适配器（含超时与帧对齐）、`workspace/bot` 模板 bot、`arena check`。
   `internal/judge` 仍是桩——判罚规则、用时统计、确定性复核的记录与仲裁还没写。
+- **规则草案机制（v0.11）已落地**：协议 v2、L1/L2 目标指示与禁盲打、反炮兵捕获、电战、无人机、战机池与制空检定、
+  拔雷达、对空、V1–V5 / C1–C3 / 终局计分，JS 与 Go 两侧一致（JS 144 项测试 + `scripts/check.js`、Go `go test ./...` 全通过）；
+  地图同步换成 150×150 / 15km 的 20 张图。决议与落地状态见 [Docs/DRAFT-CONFLICTS.md](Docs/DRAFT-CONFLICTS.md)。
 
 ## M4 编制与平衡
 

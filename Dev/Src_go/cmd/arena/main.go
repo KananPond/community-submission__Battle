@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"firefight/internal/bots"
@@ -105,10 +107,11 @@ func cmdRun(args []string) {
 	var onEvent func(sim.Event)
 	if *verbose {
 		onEvent = func(ev sim.Event) {
-			switch ev["type"] {
-			case "shot", "kill", "rout", "split", "impact", "objective", "friendly-fire":
-				fmt.Printf("      %s\n", formatEvent(ev))
+			t, _ := ev["type"].(string)
+			if !printedEvents[t] {
+				return
 			}
+			fmt.Printf("      %s\n", formatEvent(ev))
 		}
 	}
 
@@ -117,7 +120,7 @@ func cmdRun(args []string) {
 		Blue:     blueCmd,
 		Red:      redCmd,
 		MaxTurns: *turns,
-		OnTurn:   func(s sim.TurnSummary) { fmt.Println(sim.FormatTurn(s)) },
+		OnTurn:   func(s sim.TurnSummary) { fmt.Println(turnLine(s)) },
 		OnEvent:  onEvent,
 	})
 	if err != nil {
@@ -127,25 +130,40 @@ func cmdRun(args []string) {
 
 	fmt.Println()
 	for _, s := range res.Stages {
-		fmt.Printf("阶段 %d（权重 ×%d）  目标点 蓝%d/红%d  ·  毁伤当量 蓝%.2f/红%.2f\n",
-			s.Stage, s.Weight, s.Objectives.Blue, s.Objectives.Red, s.Killed.Blue, s.Killed.Red)
-		for _, g := range s.Goals {
-			side := "蓝"
-			if g.Side == protocol.SideRed {
-				side = "红"
-			}
-			fmt.Printf("  %s  %s\n", side, g.Name)
-		}
-		fmt.Printf("  小计  蓝 %d  :  红 %d\n", s.Total.Blue, s.Total.Red)
+		fmt.Printf("阶段 %d（至第 %d 回合）  目标点 蓝%d/红%d/中立%d  ·  当期总分 蓝%.2f/红%.2f  ·  剩余战力 蓝%.2f/红%.2f\n",
+			s.Stage, s.Turns, s.Objectives.Blue, s.Objectives.Red, s.Objectives.Neutral,
+			s.Total.Blue, s.Total.Red, s.Remaining.Blue, s.Remaining.Red)
 	}
+
+	// 终局：判定码 + 判定名。V1–V5 / C1 / C2 成立即结束，Grade.Label 本身就是判定名，
+	// 不再额外套 R-7.6 的分差等级。
 	fmt.Println()
-	fmt.Printf("累计  蓝 %d  :  红 %d\n", res.Totals.Blue, res.Totals.Red)
+	fmt.Printf("判定 %s · %s\n", res.Verdict, res.Grade.Label)
+	fmt.Printf("胜者 %s\n", sideLabel(res.Winner))
+	fmt.Printf("总分  蓝 %.2f  :  红 %.2f\n", res.Totals.Blue, res.Totals.Red)
+	fmt.Println("分项对账（计数 × 单价 = 得分）")
+	printSideScore(res.Blue, "蓝")
+	printSideScore(res.Red, "红")
 	fmt.Printf("剩余战力  蓝 %.2f  :  红 %.2f\n", res.Remaining.Blue, res.Remaining.Red)
 	suffix := ""
 	if res.Finished {
 		suffix = "（提前结束）"
 	}
-	fmt.Printf("回合 %d · 用时 %s · 胜者 %s%s\n", res.Turns, elapsed.Round(time.Millisecond), res.Winner, suffix)
+	fmt.Printf("回合 %d · 用时 %s%s\n", res.Turns, elapsed.Round(time.Millisecond), suffix)
+}
+
+// printSideScore 打印一方的分项对账（R-7.4）：五项各自的计数与得分，合计可复核。
+func printSideScore(s *sim.SideScore, name string) {
+	if s == nil {
+		fmt.Printf("  %s  （无分项）\n", name)
+		return
+	}
+	fmt.Printf("  %s  控点 %s = %.2f\n", name, counts(s.Objective), s.ObjectiveScore)
+	fmt.Printf("      体系 %s = %.2f\n", counts(s.System), s.SystemScore)
+	fmt.Printf("      保存 %s = %.2f\n", counts(s.Preserve), s.PreserveScore)
+	fmt.Printf("      情报 %s = %.2f\n", counts(s.Intel), s.IntelScore)
+	fmt.Printf("      减分 %s = %.2f\n", counts(s.Penalty), s.PenaltyScore)
+	fmt.Printf("      合计 %.2f\n", s.Total)
 }
 
 func cmdCheck() {
@@ -185,15 +203,9 @@ func cmdCheck() {
 	}
 
 	fmt.Println("== 协议往返 ==")
-	sample := &protocol.State{
-		Version: protocol.ProtocolVersion, Turn: 1, Phase: protocol.PhasePlanning,
-		Side: protocol.SideBlue, Units: []protocol.UnitView{}, VisibleEnemies: []protocol.EnemyView{},
-		Terrain:    protocol.TerrainView{Grid: [2]int{30, 30}, Cells: []protocol.TerrainCell{}},
-		Objectives: []protocol.ObjectiveView{}, FFWarnings: []protocol.FFWarning{},
-		Rejections: []protocol.Rejection{},
-	}
+	sample := sampleState()
 	if r := protocol.ValidateState(sample, protocol.DefaultGrid); !r.OK {
-		fmt.Printf("  FAIL 空 State 校验不通过：%v\n", r.Errors)
+		fmt.Printf("  FAIL 样例 State 校验不通过：%v\n", r.Errors)
 		bad++
 	}
 	line, err := protocol.EncodeLine(sample)
@@ -204,11 +216,20 @@ func cmdCheck() {
 	if err != nil {
 		fatal(err)
 	}
-	if back.Turn != sample.Turn || back.Side != sample.Side {
+	if back.Turn != sample.Turn || back.Side != sample.Side ||
+		back.Terrain.Grid != sample.Terrain.Grid ||
+		len(back.Terrain.Rows) != len(sample.Terrain.Rows) ||
+		len(back.Terrain.RoadRows) != len(sample.Terrain.RoadRows) ||
+		len(back.Units) != len(sample.Units) {
 		fmt.Println("  FAIL State 往返不一致")
 		bad++
 	}
-	fmt.Printf("  ok  State 往返 %d 字节\n", len(line))
+	if r := protocol.ValidateState(back, protocol.DefaultGrid); !r.OK {
+		fmt.Printf("  FAIL 往返后校验不通过：%v\n", r.Errors)
+		bad++
+	}
+	fmt.Printf("  ok  State 往返 %d 字节（协议 v%d · 地形 %d×%d 行字符串）\n",
+		len(line), protocol.ProtocolVersion, sample.Terrain.Grid[0], sample.Terrain.Grid[1])
 
 	fmt.Println("== 跑三回合 ==")
 	sc, err := sim.CreateScenario(sim.ScenarioConfig{MapID: "c01-burghaun", Seed: 7})
@@ -230,6 +251,99 @@ func cmdCheck() {
 		os.Exit(1)
 	}
 	fmt.Println("\n全部通过")
+}
+
+// sampleState 造一帧 v2 协议样例（R-9.1）：首帧全量地形（rows + road_rows 行字符串）、
+// intel / 空中 / 雷达 / 目标点齐全，单位带 M3 字段。形状必须能过 ValidateState。
+func sampleState() *protocol.State {
+	cols, rows := protocol.DefaultGrid.Cols, protocol.DefaultGrid.Rows
+	terrain := make([]string, rows)
+	roads := make([]string, rows)
+	for r := 0; r < rows; r++ {
+		terrain[r] = strings.Repeat("O", cols)
+		roads[r] = strings.Repeat("0", cols)
+	}
+
+	inNet := true
+	facing := 90
+	form := protocol.FormSquad
+	strength := protocol.SquadFullStrength
+	jamOn := true
+	opOn := false
+	launched := false
+	refit := 0
+	endurance := 3
+	operator := "b-op1"
+	stale := false
+	lastSeen := 1
+	expires := 4
+	cooldown := 0
+	acm := 55.0
+	used := false
+	enemyCount := 2
+	enemyAcm := 55.0
+	sorties := 0
+
+	return &protocol.State{
+		Version: protocol.ProtocolVersion,
+		Turn:    1,
+		Phase:   protocol.PhasePlanning,
+		Side:    protocol.SideBlue,
+		Units: []protocol.UnitView{
+			{
+				ID: "b-c1-a", Kind: "cn_rifle_squad", Pos: protocol.Pos{10, 20},
+				Facing: &facing, Posture: protocol.PostureCombat,
+				Suppression: 0, Cohesion: protocol.CohesionFormed, InNet: &inNet,
+				Form: &form, Strength: &strength,
+				Ammo: map[string]int{protocol.AmmoSmallArms: 120},
+			},
+			{
+				ID: "b-jam", Kind: "cn_ew_jammer", Pos: protocol.Pos{12, 18},
+				Suppression: 0, Cohesion: protocol.CohesionFormed, InNet: &inNet,
+				EW: &protocol.EWView{Role: protocol.EWRoleJammer, On: &jamOn},
+			},
+			{
+				ID: "b-op1", Kind: "cn_uav_operator_ch4", Pos: protocol.Pos{14, 18},
+				Suppression: 0, Cohesion: protocol.CohesionFormed, InNet: &inNet,
+				EW:               &protocol.EWView{Role: protocol.EWRoleUAVOperator, On: &opOn},
+				LaunchedThisTurn: &launched, Refit: &refit,
+			},
+			{
+				ID: "b-op1-u1", Kind: "cn_ch4", Pos: protocol.Pos{14, 19},
+				Suppression: 0, InNet: &inNet,
+				EnduranceLeft: &endurance, Operator: &operator,
+			},
+		},
+		VisibleEnemies: []protocol.EnemyView{{
+			ID: "r-c1-a", Class: protocol.EnemyClassInf, Pos: protocol.Pos{12, 22},
+			Confidence: protocol.ConfidenceDetected, Stale: &stale, LastSeenTurn: &lastSeen,
+		}},
+		Terrain: protocol.TerrainView{
+			Grid:        [2]int{cols, rows},
+			Rows:        terrain,
+			RoadRows:    roads,
+			ChangedRows: map[string]string{},
+		},
+		Intel: []protocol.IntelView{{
+			ID: "i-1", Level: protocol.IntelL1, ApproxPos: protocol.Pos{12, 21},
+			ExpiresTurn: &expires, Source: protocol.IntelSourceEWDetect, TargetID: "r-c1-a",
+		}},
+		UavStock: map[string]int{"cn_ch4": 1},
+		Air: &protocol.AirView{
+			Fighters:     []protocol.FighterView{{ID: "blue-f1", Status: protocol.FighterReady, CooldownLeft: &cooldown}},
+			ACM:          &acm,
+			UsedThisTurn: &used,
+		},
+		EnemyAir: &protocol.EnemyAirView{Count: &enemyCount, ACM: &enemyAcm},
+		Radars: []protocol.RadarView{{
+			ID: "CBR-B1", Side: protocol.SideBlue, Status: protocol.RadarIntact, Sorties: &sorties,
+		}},
+		Objectives: []protocol.ObjectiveView{{
+			ID: "o1", Pos: protocol.Pos{20, 20}, Kind: protocol.ObjectiveCore, Owner: protocol.OwnerNeutral,
+		}},
+		FFWarnings: []protocol.FFWarning{},
+		Rejections: []protocol.Rejection{},
+	}
 }
 
 func cmdList() {
@@ -275,6 +389,25 @@ func countSide(e *sim.Engine, side string) int {
 	return n
 }
 
+// turnLine 在引擎的一行摘要后补上 v2 的回执统计（相位内拒单 / 入口拒单 / 整帧结构错）。
+func turnLine(s sim.TurnSummary) string {
+	line := sim.FormatTurn(s)
+	if s.Rejects+s.Rejected+s.StructureErrors == 0 {
+		return line
+	}
+	return line + fmt.Sprintf(" · 相位拒 %d · 入口拒 %d · 结构错 %d",
+		s.Rejects, s.Rejected, s.StructureErrors)
+}
+
+// printedEvents 是 --verbose 会打印的事件类型：交火 / 态势 + M3 的空战·电战·情报·回执。
+var printedEvents = map[string]bool{
+	"shot": true, "kill": true, "rout": true, "split": true, "impact": true,
+	"objective": true, "friendly-fire": true,
+	"uav_launch": true, "uav_return": true, "uav_lost": true, "ew_toggle": true,
+	"intel_created": true, "air_control": true, "radar_strike": true,
+	"surveillance": true, "reject": true,
+}
+
 func formatEvent(ev sim.Event) string {
 	switch ev["type"] {
 	case "shot":
@@ -287,13 +420,94 @@ func formatEvent(ev sim.Event) string {
 	case "split":
 		return fmt.Sprintf("解体 %v", ev["unit"])
 	case "impact":
-		return fmt.Sprintf("间瞄落点 %v（%v，%v 发）", ev["impact"], ev["unit"], ev["rounds"])
+		return fmt.Sprintf("落点 %v（%v · %v · 瞄准 %v · 偏差 %v 格 · %v 发）",
+			ev["impact"], ev["unit"], ev["kind"], ev["aim"], ev["deviation"], ev["rounds"])
 	case "objective":
 		return fmt.Sprintf("目标点 %v %v → %v", ev["id"], ev["from"], ev["to"])
 	case "friendly-fire":
 		return fmt.Sprintf("友伤 %v（%v）", ev["unit"], ev["cause"])
+	case "uav_launch":
+		return fmt.Sprintf("放飞 %v（操作组 %v · 型号 %v · %v · 续航 %v 回合）",
+			ev["uav"], ev["unit"], ev["model"], ev["size"], ev["endurance"])
+	case "uav_return":
+		return fmt.Sprintf("无人机返航 %v（操作组 %v）", ev["unit"], ev["operator"])
+	case "uav_lost":
+		return fmt.Sprintf("无人机损失 %v（操作组 %v · 原因 %v）", ev["unit"], ev["operator"], ev["cause"])
+	case "ew_toggle":
+		return fmt.Sprintf("电战 %v（%v）→ 开机=%v", ev["unit"], ev["role"], ev["on"])
+	case "intel_created":
+		return fmt.Sprintf("情报 %v %v/%v → 目标 %v（概略 %v · 偏差 %v 格 · 方向 %v · 掷 %v）",
+			ev["intel_id"], sideLabel(fmt.Sprint(ev["side"])), ev["level"], ev["target"],
+			ev["approx_pos"], ev["deviation"], ev["dir"], intOr(ev["roll"]))
+	case "air_control":
+		if checked, _ := ev["checked"].(bool); !checked {
+			return fmt.Sprintf("制空 %v 战机 %v：%v（免检定）",
+				sideLabel(fmt.Sprint(ev["side"])), ev["fighter"], ev["result"])
+		}
+		return fmt.Sprintf("制空 %v 战机 %v：%v（D=%v）",
+			sideLabel(fmt.Sprint(ev["side"])), ev["fighter"], ev["result"], intOr(ev["d"]))
+	case "radar_strike":
+		return fmt.Sprintf("雷达打击 %v → %v：架次 %v · 制空 %v · 摧毁 %v（掷 %v → %v）· 状态 %v · 保底 %v",
+			sideLabel(fmt.Sprint(ev["side"])), ev["radar"], ev["sorties"], ev["control"],
+			orDash(ev["destroy"]), orDash(ev["roll"]), orDash(ev["total"]),
+			ev["status"], ev["guaranteed"])
+	case "surveillance":
+		return fmt.Sprintf("持续监视达成 %v", sideLabel(fmt.Sprint(ev["side"])))
+	case "reject":
+		return fmt.Sprintf("回执拒单 %v（命令 %v）：%v", ev["unit"], ev["order_id"], ev["reason"])
 	}
 	return fmt.Sprint(ev["type"])
+}
+
+// sideLabel 把阵营码渲染成中文。
+func sideLabel(side string) string {
+	switch side {
+	case protocol.SideBlue:
+		return "蓝"
+	case protocol.SideRed:
+		return "红"
+	case "draw":
+		return "平局"
+	}
+	return side
+}
+
+// counts 把「项 → 计数」渲染成按键排序的 "core×1 hub×2"，空表给 "无"。
+func counts(m map[string]int) string {
+	if len(m) == 0 {
+		return "无"
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s×%d", k, m[k]))
+	}
+	return strings.Join(parts, " ")
+}
+
+// intOr 渲染事件里的整数或整数指针（掷骰结果），缺失给 "—"。
+func intOr(v any) string {
+	switch x := v.(type) {
+	case int:
+		return fmt.Sprintf("%d", x)
+	case *int:
+		if x != nil {
+			return fmt.Sprintf("%d", *x)
+		}
+	}
+	return "—"
+}
+
+// orDash 把 nil 渲染成 "—"，其余按 %v。
+func orDash(v any) string {
+	if v == nil {
+		return "—"
+	}
+	return fmt.Sprintf("%v", v)
 }
 
 func up(s string) string {

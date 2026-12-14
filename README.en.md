@@ -9,7 +9,7 @@ A community-built engineering repo for an "AI Algorithm Battle" competition: LLM
 
 ## In one sentence
 
-Under a time limit (90–120 minutes recommended), an LLM writes a Go program as a bot that talks to the engine over line-delimited JSON on stdin/stdout, commanding a modern battalion combat team on a 3 km × 3 km hex grid in a **WEGO simultaneous-turn** tactical wargame. Bots fight bots — the model never plays the game directly.
+Under a time limit (90–120 minutes recommended), an LLM writes a Go program as a bot that talks to the engine over line-delimited JSON on stdin/stdout, commanding a modern battalion combat team on a 15 km × 15 km hex grid in a **WEGO simultaneous-turn** tactical wargame. Bots fight bots — the model never plays the game directly.
 
 ## Two zones
 
@@ -34,7 +34,7 @@ Under a time limit (90–120 minutes recommended), an LLM writes a Go program as
 | Scale | Battalion: 3–4 maneuver companies + fire support company + battalion HQ |
 | Unit echelons | Squad / vehicle / gun (base) + platoon / company (on-map; march / combat stances) |
 | Minimum unit | 6-man infantry squad (weapon composition selectable; heavy losses break it into fire teams) |
-| Map | Hexes of 100 m, 30×30 (3 km × 3 km) |
+| Map | Hexes of 100 m, 150×150 (15 km × 15 km) |
 | Resolution | WEGO simultaneous turns; the bot issues orders for all units; includes command delay (C2) |
 | Order of battle | One `orbat.json` for the whole event; budget + per-category caps + mandatory elements |
 | Equipment | Real equipment data (US / China / Russia, **each using its own export/FMS variants**) with tier + confidence + sources |

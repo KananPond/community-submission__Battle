@@ -108,6 +108,24 @@ const AUTH_P = {
   ru_battalion_hq: { doc: '§6.1', armor: { front: [10, 10], side: [10, 10], rear: [7, 7] }, power: [256, 256], speed: [80, 80], cost: 'NOSUP' },
   ru_company_hq:   { doc: '§6.1', armor: { front: [10, 10], side: [10, 10], rear: [7, 7] }, power: [260, 260], speed: [85, 90], cost: 'NOSUP' },
   ru_supply_truck: { doc: '§6.2', armor: 'NOSUP', power: [240, 240], speed: [85, 85], cost: 'NOSUP' },
+
+  // §8 M3 新增资产：干扰组 / 探测组 / 操作组进 ORBAT；雷达站与战机是场外资产（available=0），造价只作参考
+  cn_ew_jammer:          { doc: '§8.1', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [400, 400] },
+  us_ew_jammer:          { doc: '§8.1', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [400, 400] },
+  ru_ew_jammer:          { doc: '§8.1', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [400, 400] },
+  cn_ew_detector:        { doc: '§8.2', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [350, 350] },
+  us_ew_detector:        { doc: '§8.2', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [350, 350] },
+  ru_ew_detector:        { doc: '§8.2', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [350, 350] },
+  cn_uav_operator_ch4:   { doc: '§8.5', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [50, 50] },
+  us_uav_operator_mq9b:  { doc: '§8.5', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [438, 438] },
+  us_uav_operator_rq20:  { doc: '§8.5', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [4, 4] },
+  ru_uav_operator_orion: { doc: '§8.5', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [63, 63] },
+  cn_cb_radar:           { doc: '§8.3', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: 'NOSUP' },
+  us_cb_radar:           { doc: '§8.3', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [2980, 2980], costNote: '新加坡外贸版 6 套 1.79 亿 ÷ 6' },
+  ru_cb_radar:           { doc: '§8.3', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [1500, 1500] },
+  cn_fighter:            { doc: '§8.4', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [5150, 5150] },
+  us_fighter:            { doc: '§8.4', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [9700, 9700] },
+  ru_fighter:            { doc: '§8.4', armor: 'NOSUP', power: 'NOSUP', speed: 'NOSUP', cost: [4250, 4250] },
 };
 
 // ── 检查逻辑 ─────────────────────────────────────────────────────────────────

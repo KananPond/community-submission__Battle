@@ -1,8 +1,11 @@
 package protocol
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
-// Orders（bot → 引擎）的结构校验。对应 RULES.md R-9.2 / R-9.3。
+// Orders（bot → 引擎）的结构校验。对应 RULES.md R-9.2 / R-9.3（v2）。
 //
 // 传入 state 时会做引用检查（单位是否存在、目标是否可见、路径是否从当前位置起步、
 // 补给是否相邻）。不传 state 则只做结构检查。
@@ -25,7 +28,7 @@ type Order struct {
 	// move
 	Path []Pos `json:"path,omitempty"`
 
-	// fire
+	// fire / guide
 	Target string `json:"target,omitempty"`
 	Ammo   string `json:"ammo,omitempty"`
 
@@ -35,17 +38,34 @@ type Order struct {
 	// supply
 	Targets []string `json:"targets,omitempty"`
 
-	// indirect_fire / air_strike
-	TargetPos        *Pos  `json:"target_pos,omitempty"`
-	Rounds           *int  `json:"rounds,omitempty"`
-	AcceptFratricide *bool `json:"accept_fratricide,omitempty"`
-	AbortIfWarning   *bool `json:"abort_if_warning,omitempty"`
+	// indirect_fire / air_strike：v2 起瞄准点取 indication 指向情报的 approx_pos。
+	// TargetPos 只用来发现「仍然发了作废字段」，解析出来没有意义。
+	TargetPos        json.RawMessage `json:"target_pos,omitempty"`
+	Indication       *Indication     `json:"indication,omitempty"`
+	Rounds           *int            `json:"rounds,omitempty"`
+	AcceptFratricide *bool           `json:"accept_fratricide,omitempty"`
+	AbortIfWarning   *bool           `json:"abort_if_warning,omitempty"`
+
+	// strike_radar
+	RadarID string `json:"radar_id,omitempty"`
+
+	// launch_uav
+	Model string `json:"model,omitempty"`
+
+	// ew_toggle
+	On *bool `json:"on,omitempty"`
 
 	// posture
 	Value string `json:"value,omitempty"`
 
 	// abort：要撤销的 order_id
 	OrderID string `json:"order_id,omitempty"`
+}
+
+// Indication 是目标指示（R-1.4.7）：{level, intel_id}。情报是否存在、是否过期由引擎回执。
+type Indication struct {
+	Level   string `json:"level"`
+	IntelID string `json:"intel_id"`
 }
 
 // ValidateOrders 做结构与引用校验。state 为 nil 时只做结构检查。
@@ -65,9 +85,8 @@ func ValidateOrders(payload *Orders, state *State, grid GridSize) Result {
 	if state != nil {
 		units = indexUnits(state.Units)
 		enemies = indexEnemies(state.VisibleEnemies)
-		grid = GridSize{Cols: state.Terrain.Grid[0], Rows: state.Terrain.Grid[1]}
-		if grid.Cols == 0 || grid.Rows == 0 {
-			grid = DefaultGrid
+		if state.Terrain.Grid[0] != 0 && state.Terrain.Grid[1] != 0 {
+			grid = GridSize{Cols: state.Terrain.Grid[0], Rows: state.Terrain.Grid[1]}
 		}
 	}
 
@@ -122,21 +141,30 @@ func ValidateOrders(payload *Orders, state *State, grid GridSize) Result {
 		case OrderMove:
 			validateMove(o, p, grid, unit, errs)
 		case OrderFire:
-			validateFire(o, p, unit, enemies, errs)
+			validateFire(o, p, enemies, errs)
 		case OrderOverwatch:
 			validateOverwatch(o, p, errs)
 		case OrderConceal:
 			validateConceal(o, p, unit, errs)
 		case OrderSupply:
 			validateSupply(o, p, unit, units, errs)
+		case OrderGuide:
+			validateGuide(o, p, errs)
 		case OrderIndirectFire:
-			validateIndirect(o, p, grid, errs)
+			validateIndirect(o, p, errs)
 		case OrderAirStrike:
-			validateTargetPos(o, p, grid, errs)
+			rejectTargetPos(o, p, errs)
+			validateIndication(o, p, errs)
+		case OrderStrikeRadar:
+			validateStrikeRadar(o, p, errs)
+		case OrderLaunchUAV:
+			validateLaunchUAV(o, p, errs)
+		case OrderEWToggle:
+			validateEWToggle(o, p, errs)
+		case OrderAirDefense:
+			// 武器与目标由引擎回执（NO_AD_WEAPON）
 		case OrderPosture:
 			check(IsEnum(o.Value, Postures), errs, ErrEnum, p+".value", "value 必须是 "+EnumHint(Postures))
-		case OrderGuide:
-			// 无附加字段
 		case OrderAbort:
 			if o.OrderID == "" {
 				errs.Add(ErrMissing, p+".order_id", "abort 必须给出要撤销的 order_id")
@@ -209,7 +237,7 @@ func validateMove(o *Order, p string, grid GridSize, unit *UnitView, errs *Error
 	}
 }
 
-func validateFire(o *Order, p string, unit *UnitView, enemies map[string]*EnemyView, errs *Errors) {
+func validateFire(o *Order, p string, enemies map[string]*EnemyView, errs *Errors) {
 	if o.Target == "" {
 		errs.Add(ErrMissing, p+".target", "fire 需要 target")
 	} else if enemies != nil {
@@ -308,19 +336,71 @@ func contains(s, sub string) bool {
 	return false
 }
 
-func validateIndirect(o *Order, p string, grid GridSize, errs *Errors) {
-	validateTargetPos(o, p, grid, errs)
+// validateGuide 校验目视标定（R-9.3 / R-1.4.7）。v0.11 起语义是「步兵目视标定，产出 L2 intel」，
+// 命令上只有 target（敌方单位 id）；能不能标定成功（通视 / 距离 / 目标在 U·F 格内）由引擎回执 L2_BLOCKED。
+func validateGuide(o *Order, p string, errs *Errors) {
+	if o.Target == "" {
+		errs.Add(ErrMissing, p+".target", "guide 需要 target（敌方单位 id）")
+	}
+}
+
+// validateIndirect 校验间瞄（R-9.3 / R-1.4.7）。
+//
+// v2 起瞄准点一律取 indication.intel_id 对应情报的 approx_pos，命令里不再有 target_pos；
+// 出现即按畸形命令拒绝——留着它等于默许盲打。烟幕任务（ammo: "smoke"）是禁盲打的唯一例外。
+func validateIndirect(o *Order, p string, errs *Errors) {
+	rejectTargetPos(o, p, errs)
+	if o.Ammo != "" && !IsEnum(o.Ammo, AmmoTypes) {
+		errs.Add(ErrEnum, p+".ammo", "ammo 必须是 "+EnumHint(AmmoTypes))
+	}
+	if o.Ammo != AmmoSmoke {
+		validateIndication(o, p, errs)
+	}
 	if o.Rounds == nil || *o.Rounds < 1 {
 		errs.Add(ErrRange, p+".rounds", "rounds 必须是 ≥1 的整数（R-4.6）")
 	}
 }
 
-func validateTargetPos(o *Order, p string, grid GridSize, errs *Errors) {
-	if o.TargetPos == nil {
-		errs.Add(ErrType, p+".target_pos", "target_pos 必须是 [col, row]")
+// validateStrikeRadar 校验拔雷达（R-9.3 / R-4.8）：不需要 indication，只要指明哪座雷达。
+func validateStrikeRadar(o *Order, p string, errs *Errors) {
+	if o.RadarID == "" {
+		errs.Add(ErrMissing, p+".radar_id", "strike_radar 需要 radar_id")
+	}
+}
+
+// validateLaunchUAV 校验放飞无人机（R-9.3 / R-2.9）。库存、整备与 controls 归引擎判（UAV_* 回执）。
+func validateLaunchUAV(o *Order, p string, errs *Errors) {
+	if o.Model == "" {
+		errs.Add(ErrMissing, p+".model", "launch_uav 需要 model（无人机型号 id）")
+	}
+}
+
+// validateEWToggle 校验电战开关（R-9.3 / R-2.9）。每组每回合 1 次由引擎回执 EW_BUSY。
+func validateEWToggle(o *Order, p string, errs *Errors) {
+	if o.On == nil {
+		errs.Add(ErrMissing, p+".on", "ew_toggle 需要 on（布尔值）")
+	}
+}
+
+// validateIndication 校验目标指示（R-1.4.7）：{level, intel_id}。
+func validateIndication(o *Order, p string, errs *Errors) {
+	ind := o.Indication
+	if ind == nil {
+		errs.Add(ErrMissing, p+".indication", "远程打击必须带 indication: {level, intel_id}（禁盲打，R-1.4.7）")
 		return
 	}
-	if !o.TargetPos.InBounds(grid) {
-		errs.Add(ErrRange, p+".target_pos", "落点 "+o.TargetPos.String()+" 越界")
+	if !IsEnum(ind.Level, IntelLevels) {
+		errs.Add(ErrEnum, p+".indication.level", "level 必须是 "+EnumHint(IntelLevels))
+	}
+	if ind.IntelID == "" {
+		errs.Add(ErrMissing, p+".indication.intel_id", "indication 缺少 intel_id")
+	}
+}
+
+// rejectTargetPos：v2 已移除 target_pos（R-1.4.7），出现即畸形命令。
+func rejectTargetPos(o *Order, p string, errs *Errors) {
+	if o.TargetPos != nil {
+		errs.Add(ErrSchema, p+".target_pos",
+			"v2 协议已移除 target_pos：瞄准点取 indication.intel_id 对应情报的 approx_pos（R-1.4.7）")
 	}
 }

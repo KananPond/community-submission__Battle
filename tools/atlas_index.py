@@ -1,5 +1,8 @@
 import json, os, shutil, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from atlas_build import OBJ_KIND
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAPS = os.path.join(ROOT, "Dev", "Maps")
 
@@ -8,7 +11,8 @@ LAB = {"O": "开阔地", "h": "缓丘", "H": "高地", "F": "树林",
        "U": "建筑群", "u": "零散建筑", "W": "河流"}
 
 maps, missing = [], []
-REQUIRED = ("id", "name", "tier", "region", "theme", "center", "bbox", "objectives")
+GRID = None
+REQUIRED = ("id", "name", "tier", "region", "theme", "center", "bbox", "grid", "objectives")
 for s in sites:
     jp = os.path.join(MAPS, s["id"] + ".json")
     sp = os.path.join(MAPS, s["id"] + ".svg")
@@ -29,16 +33,23 @@ for s in sites:
         continue
     comp = d.get("composition", {})
     total = sum(comp.values()) or 1
+    GRID = GRID or d["grid"]
+    if d["grid"] != GRID:
+        print(f"GRID MISMATCH {s['id']}: {d['grid']} != {GRID}", file=sys.stderr)
     maps.append({
         "id": d["id"], "name": d["name"], "tier": d["tier"],
         "region": d["region"], "theme": d["theme"],
-        "center": d["center"], "bbox": d["bbox"],
+        "center": d["center"], "bbox": d["bbox"], "grid": d["grid"],
         "objectives": d["objectives"],
         "military_in_bbox": d.get("military_in_bbox", False),
         "composition": {LAB.get(k, k): round(v / total * 100, 1) for k, v in sorted(comp.items(), key=lambda x: -x[1])},
         "files": {"json": f"{d['id']}.json", "svg": f"{d['id']}.svg"},
         "size_bytes": {"json": os.path.getsize(jp), "svg": os.path.getsize(sp)},
     })
+
+if not maps:
+    print("no maps built yet", file=sys.stderr)
+    sys.exit(1)
 
 maps.sort(key=lambda m: (m["tier"] != "debug", m["id"]))
 debug = [m["id"] for m in maps if m["tier"] == "debug"]
@@ -47,14 +58,14 @@ comp = [m["id"] for m in maps if m["tier"] == "competition"]
 idx = {
     "version": 1,
     "generated_from": "tools/atlas_sites.json",
-    "grid": {"cols": 30, "rows": 30, "hex_m": 100, "size_m": 3000},
+    "grid": GRID,
     "total": len(maps),
     "debug_count": len(debug),
     "competition_count": len(comp),
     "coordinate_note": "每张图的 center / bbox 为 WGS-84 十进制度，可直接在任意地图服务中定位校验；"
-                       "bbox 为 3km×3km 方框的西南角与东北角。",
+                       f"bbox 为 {GRID['size_m'] / 1000:g}km×{GRID['size_m'] / 1000:g}km 方框的西南角与东北角。",
     "sources": ["OpenStreetMap contributors (ODbL)",
-                "EU-DEM v1.1 25m elevation via opentopodata.org"],
+                "Mapzen Terrain Tiles (AWS Open Data, elevation-tiles-prod)"],
     "maps": maps,
 }
 json.dump(idx, open(os.path.join(MAPS, "index.json"), "w", encoding="utf-8"),
@@ -63,7 +74,7 @@ json.dump(idx, open(os.path.join(MAPS, "index.json"), "w", encoding="utf-8"),
 rows = []
 for m in maps:
     c = m["center"]
-    o = ", ".join(f"{x['id']}({x['hex'][0]},{x['hex'][1]})" for x in m["objectives"])
+    o = ", ".join(f"{x['id']}({x['hex'][0]},{x['hex'][1]}) {OBJ_KIND.get(x.get('kind'), '?')}" for x in m["objectives"])
     rows.append(f"""<a class="card" href="{m['id']}.svg" target="_blank">
 <img src="{m['id']}.svg" loading="lazy" alt="{m['name']}">
 <div class="meta">
@@ -91,8 +102,8 @@ h1{{font-size:24px;font-weight:500;margin:0 0 6px}}
 .co{{font-size:11px;color:#6E7C8A;margin-top:3px;font-variant-numeric:tabular-nums}}
 </style></head><body>
 <h1>火力战 · 战场地图集</h1>
-<div class="sub">{len(maps)} 张真实地形图（{len(debug)} 调试 + {len(comp)} 比赛）· 3km×3km · 30×30 六角格 · 格宽 100m<br>
-数据：OpenStreetMap 地物 + EU-DEM 25m 高程　|　坐标为 WGS-84，用于校验，不作导航用途</div>
+<div class="sub">{len(maps)} 张真实地形图（{len(debug)} 调试 + {len(comp)} 比赛）· {GRID['size_m'] / 1000:g}km×{GRID['size_m'] / 1000:g}km · {GRID['cols']}×{GRID['rows']} 六角格 · 格宽 {GRID['hex_m']}m<br>
+数据：OpenStreetMap 地物 + Mapzen Terrain Tiles 高程　|　坐标为 WGS-84，用于校验，不作导航用途</div>
 <div class="grid">{''.join(rows)}</div>
 </body></html>"""
 open(os.path.join(MAPS, "index.html"), "w", encoding="utf-8").write(html)
@@ -105,7 +116,7 @@ md = ["# 地图清单", "",
 for i, m in enumerate(maps, 1):
     c, b = m["center"], m["bbox"]
     comps = "　".join(f"{k}{v}%" for k, v in list(m["composition"].items())[:5])
-    obj = " ".join(f"{x['id']}({x['hex'][0]},{x['hex'][1]})" for x in m["objectives"])
+    obj = " ".join(f"{x['id']}({x['hex'][0]},{x['hex'][1]}){OBJ_KIND.get(x.get('kind'), '?')}" for x in m["objectives"])
     md.append(f"| {i} | `{m['id']}` | {m['name']} | {'调试' if m['tier']=='debug' else '比赛'} | {m['region']} | "
               f"{c['lat']:.5f}, {c['lon']:.5f} | {b['south']:.4f} / {b['west']:.4f} / {b['north']:.4f} / {b['east']:.4f} | "
               f"{obj} | {comps} |")

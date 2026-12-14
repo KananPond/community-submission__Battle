@@ -2,6 +2,7 @@ package sim
 
 import (
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -19,6 +20,10 @@ import (
 // 单位分类与选弹
 // ---------------------------------------------------------------------------
 
+// tankGunHE 判定坦克炮打的是不是高爆弹：取名里带 heat、独立的 he 词或 _he。
+// 与参考实现的 /heat|he\b|_he/i 逐字对齐（id 与 model 拼在一起再匹配）。
+var tankGunHE = regexp.MustCompile(`(?i)heat|he\b|_he`)
+
 // WeaponAmmo 把武器 kind 映射到 R-4.6 的五个弹种。
 func WeaponAmmo(w Weapon) string {
 	switch w.Kind {
@@ -29,9 +34,7 @@ func WeaponAmmo(w Weapon) string {
 	case "agl", "gun_he", "howitzer", "mortar", "rocket":
 		return "he"
 	case "tank_gun":
-		// 破甲弹取名里带 heat / _he，其余按穿甲弹算。
-		s := strings.ToLower(w.ID + " " + w.Model)
-		if strings.Contains(s, "heat") || strings.Contains(s, "_he") {
+		if tankGunHE.MatchString(w.ID + " " + w.Model) {
 			return "he"
 		}
 		return "ap"
@@ -206,10 +209,18 @@ func ArmorValue(u *Unit, face string) float64 {
 
 // RangeBand 返回射程落在第几段（0..3）。超出射程返回 -1。
 func RangeBand(rangeHex, maxRangeHex int) int {
-	if maxRangeHex <= 0 || rangeHex > maxRangeHex {
+	return rangeBandOf(rangeHex, float64(maxRangeHex))
+}
+
+// rangeBandOf 按**可能带小数**的射程格数算档。
+//
+// 1 格 = 100m（R-1.1），而 range_m 未必是 100 的整数倍（1750m = 17.5 格），
+// 整除会把档位往上推一档，与参考实现分叉。
+func rangeBandOf(rangeHex int, maxRangeHex float64) int {
+	if maxRangeHex <= 0 || float64(rangeHex) > maxRangeHex {
 		return -1
 	}
-	f := float64(rangeHex) / float64(maxRangeHex)
+	f := float64(rangeHex) / maxRangeHex
 	for i, b := range Hit.Bands {
 		if f <= b {
 			return i
@@ -231,8 +242,8 @@ type HitInput struct {
 
 // HitChance 计算命中率（R-4.1），返回 0~1。
 func HitChance(in HitInput) float64 {
-	maxRangeHex := in.Weapon.RangeM / 100 // 1 格 = 100m（R-1.1）
-	band := RangeBand(in.RangeHex, maxRangeHex)
+	maxRangeHex := float64(in.Weapon.RangeM) / 100 // 1 格 = 100m（R-1.1）
+	band := rangeBandOf(in.RangeHex, maxRangeHex)
 	if band < 0 {
 		return 0
 	}
@@ -277,8 +288,8 @@ func HitChance(in HitInput) float64 {
 
 	// 混编战备乘数 K（R-6.3）：只作用于软因素，不碰装甲与穿深
 	k := in.Shooter.K
-	if k <= 0 {
-		k = 1
+	if k == 0 {
+		k = 1 // 没算过混编乘数的单位按满战备算
 	}
 	p *= clamp(k, 0, 1)
 
@@ -367,11 +378,7 @@ func ShotsOf(u *Unit, w *Weapon) int {
 		n := 0
 		for _, x := range u.Weapons {
 			if WeaponAmmo(x) == "small_arms" {
-				c := x.Count
-				if c < 1 {
-					c = 1
-				}
-				n += c
+				n += x.Count
 			}
 		}
 		if n < 1 {
@@ -575,7 +582,10 @@ func ResolveCQB(blue, red []*Unit, coverRank int, rng *RNG) CQBOutcome {
 				if form == "" {
 					form = "squad"
 				}
-				f := Damage.FormFactor[form]
+				f := 1.0
+				if v, ok := Damage.FormFactor[form]; ok {
+					f = v
+				}
 				expect := 1.8 * r * f
 				out = append(out, CQBResult{
 					Unit:        u,

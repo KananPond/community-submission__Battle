@@ -2,8 +2,8 @@
 /**
  * 跑一整局。
  *
- *   node scripts/match.js                              # c01，CN vs RU，12 回合
- *   node scripts/match.js --turns 36                   # 打满 3 阶段
+ *   node scripts/match.js                              # c01，CN vs RU，打满 60 回合
+ *   node scripts/match.js --turns 36                   # 只打 36 回合
  *   node scripts/match.js --map c05 --blue US --red CN
  *   node scripts/match.js --seed 7 --verbose           # 逐条打印交火事件
  *   node scripts/match.js --bot-blue ./examples/template-bot.js   # 换成子进程 bot
@@ -25,7 +25,7 @@ if (argv.help) {
   --map <id>        地图 id（默认 c01-burghaun）
   --blue <CN|US|RU> 蓝方来源国（默认 CN）
   --red  <CN|US|RU> 红方来源国（默认 RU）
-  --turns <n>       最多打几回合（默认 12）
+  --turns <n>       最多打几回合（默认 60，3 阶段 × 20）
   --seed <n>        随机种子（默认 20261204）
   --bot-blue <js>   蓝方 bot 脚本路径（子进程）；省略则用内置 simple
   --bot-red  <js>   红方 bot 脚本路径
@@ -61,7 +61,7 @@ const result = await runMatch({
   engine,
   blue,
   red,
-  maxTurns: Number(argv.turns ?? 12),
+  maxTurns: Number(argv.turns ?? 60),
   onTurn: argv.json ? undefined : (line) => console.log(formatTurn(line)),
   onEvent: argv.verbose
     ? (e) => {
@@ -79,14 +79,17 @@ if (argv.json) {
 } else {
   console.log('');
   for (const s of result.stages) {
-    console.log(`阶段 ${s.stage}（权重 ×${s.weight}）  目标点 蓝${s.objectives.blue}/红${s.objectives.red}  ·  毁伤当量 蓝${s.killed.blue}/红${s.killed.red}`);
-    for (const g of s.goals) console.log(`  ${g.side === 'blue' ? '蓝' : '红'}  ${g.name}`);
-    console.log(`  小计  蓝 ${s.total.blue}  :  红 ${s.total.red}`);
+    console.log(`阶段 ${s.stage}（至第 ${s.turns} 回合）  目标点 蓝${s.objectives.blue}/红${s.objectives.red}/中${s.objectives.neutral}  ·  当期分 蓝 ${s.total.blue} : 红 ${s.total.red}`);
   }
   console.log('');
+  for (const side of ['blue', 'red']) {
+    const sc = result.score?.[side];
+    if (!sc) continue;
+    console.log(`${side === 'blue' ? '蓝' : '红'}  控点 ${sc.objectiveScore} · 体系 ${sc.systemScore} · 保存 ${sc.preserveScore} · 情报 ${sc.intelScore} · 减分 ${sc.penaltyScore}  =  ${sc.total}`);
+  }
   console.log(`累计  蓝 ${result.totals.blue}  :  红 ${result.totals.red}`);
   console.log(`剩余战力  蓝 ${result.remaining.blue}  :  红 ${result.remaining.red}`);
-  console.log(`回合 ${result.turns} · 用时 ${elapsed}ms · 胜者 ${result.winner}${result.finished ? '（提前结束）' : ''}`);
+  console.log(`回合 ${result.turns} · 用时 ${elapsed}ms · 判定 ${result.verdict} · 胜者 ${result.winner}（${result.grade?.label ?? '-'}）${result.finished ? ' · 提前结束' : ''}`);
 }
 
 function fmtEvent(e) {

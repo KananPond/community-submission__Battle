@@ -1,15 +1,31 @@
 import json, math, os, sys, traceback
+from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from atlas_core import (CACHE, N, KM, CELL, LC_COLOR, DEN_COLOR,
+from atlas_core import (N, KM, CELL, LC_COLOR, DEN_COLOR,
                         bbox, fetch_osm, fetch_dem, write_json)
 
 RX, RY, SCALE = 48.0, 36.0, 0.72
-VBW, VBH = 2400, 2700
-OX, OY = 120.0, 228.0
+MAPW = KM * 1000.0 * SCALE
+MAPH = MAPW
+# 格宽固定 72 单位，地图越大画布越宽；标题/刻度/图例/目标点标记若保持绝对尺寸，
+# 放大地图后会缩成看不见的小字，所以按画布宽度等比放大（3km 图时 U=1，即旧观感）。
+U = MAPW / 2160.0
+OX, OY = 120.0 * U, 228.0 * U
+BOT = OY + MAPH
+VBW, VBH = int(2 * OX + MAPW), int(BOT + 312 * U)
 BASE = dict(LC_COLOR)
 BASE["U"] = "#2E2B24"
 BASE["u"] = "#302E27"
+
+OBJ_KIND = {"core": "城镇核心区", "edge": "城镇边缘区", "hub": "交通枢纽", "height": "高地/观测哨"}
+OBJ_COLOR = {"core": "#E2574C", "edge": "#E09A4C", "hub": "#E0D14C", "height": "#9C7BE0"}
+OBJ_QUOTA = (("core", 1), ("hub", 2), ("height", 2), ("edge", 2))
+OBJ_TOTAL = 7
+MIN_OBJ_GAP = 15
+EDGE_MARGIN = 5
+MAJOR_ROADS = ("trunk", "primary", "secondary", "tertiary")
+BUCKET = 500.0
 
 
 def hex_m(c, r):
@@ -21,7 +37,7 @@ def px(xm):
 
 
 def py(ym):
-    return OY + (3000.0 - ym) * SCALE
+    return OY + (KM * 1000.0 - ym) * SCALE
 
 
 def hexpts(c, r):
@@ -47,9 +63,12 @@ def hex_ring(c, r):
     return [(cc, rr) for cc, rr in [(c, r)] + hex_neighbors(c, r) if 0 <= cc < N and 0 <= rr < N]
 
 
-
 def pts_attr(p):
     return " ".join(f"{x:.1f},{y:.1f}" for x, y in p)
+
+
+def path_of(p):
+    return "M" + " L".join(f"{x:.1f} {y:.1f}" for x, y in p) + " Z"
 
 
 def poly_area(p):
@@ -80,6 +99,36 @@ def dist_seg(p, a, b):
         return math.hypot(px_ - ax, py_ - ay)
     t = max(0, min(1, ((px_ - ax) * dx + (py_ - ay) * dy) / (dx * dx + dy * dy)))
     return math.hypot(px_ - (ax + t * dx), py_ - (ay + t * dy))
+
+
+def _bucket_polys(polys):
+    g = defaultdict(list)
+    for i, p in enumerate(polys):
+        xs = [q[0] for q in p]
+        ys = [q[1] for q in p]
+        for bx in range(int(min(xs) // BUCKET), int(max(xs) // BUCKET) + 1):
+            for by in range(int(min(ys) // BUCKET), int(max(ys) // BUCKET) + 1):
+                g[(bx, by)].append(i)
+    return g
+
+
+def _bucket_segments(segs):
+    g = defaultdict(list)
+    for i, (a, b) in enumerate(segs):
+        for bx in range(int(min(a[0], b[0]) // BUCKET), int(max(a[0], b[0]) // BUCKET) + 1):
+            for by in range(int(min(a[1], b[1]) // BUCKET), int(max(a[1], b[1]) // BUCKET) + 1):
+                g[(bx, by)].append(i)
+    return g
+
+
+def _near(buckets, xm, ym):
+    """点位附近的候选要素：多边形按包含关系登记，线段要向外多看一圈（判定带 40m）。"""
+    bx, by = int(xm // BUCKET), int(ym // BUCKET)
+    out = set()
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            out.update(buckets.get((bx + dx, by + dy), ()))
+    return out
 
 
 def classify(site, els, B):
@@ -137,28 +186,44 @@ def classify(site, els, B):
         TH_H = vals[int(len(vals) * 0.90)]
         TH_h = vals[int(len(vals) * 0.70)]
 
-    bcent = []
-    for p in bld:
-        bcent.append(((sum(q[0] for q in p) / len(p), sum(q[1] for q in p) / len(p)), poly_area(p)))
+    bcent = [((sum(q[0] for q in p) / len(p), sum(q[1] for q in p) / len(p)), poly_area(p)) for p in bld]
+    bgrid = defaultdict(list)
+    for i, ((bx, by), _) in enumerate(bcent):
+        bgrid[(int(bx // CELL), int(by // CELL))].append(i)
 
-    land, den, area_sum, cnt = [], [], [], []
+    wbucket = _bucket_polys(water)
+    fbucket = _bucket_polys(forest)
+    segs, seg_lim = [], []
+    for s in streams:
+        lim = 40 if s["kind"] in ("river", "canal") else 22
+        for a, b in zip(s["p"], s["p"][1:]):
+            segs.append((a, b))
+            seg_lim.append(lim)
+    sbucket = _bucket_segments(segs)
+
+    rsegs, rroad = [], []
+    for ri, rd in enumerate(roads):
+        if rd["cls"] not in MAJOR_ROADS:
+            continue
+        for a, b in zip(rd["p"], rd["p"][1:]):
+            rsegs.append((a, b))
+            rroad.append(ri)
+    rbucket = _bucket_segments(rsegs)
+
+    land, den, area_sum, cnt, roadn = [], [], [], [], []
     for r in range(N):
-        lr, dr, ar, cr = [], [], [], []
+        lr, dr, ar, cr, rr_ = [], [], [], [], []
         for c in range(N):
             xm, ym = hex_m(c, r)
             pt = (xm, ym)
             h = elev[r][c]
-            in_w = any(inside(pt, w) for w in water)
+            in_w = any(inside(pt, water[i]) for i in _near(wbucket, xm, ym))
             riv = False
-            for s in streams:
-                lim = 40 if s["kind"] in ("river", "canal") else 22
-                for a, b in zip(s["p"], s["p"][1:]):
-                    if dist_seg(pt, a, b) < lim:
-                        riv = True
-                        break
-                if riv:
+            for i in _near(sbucket, xm, ym):
+                if dist_seg(pt, segs[i][0], segs[i][1]) < seg_lim[i]:
+                    riv = True
                     break
-            in_f = any(inside(pt, f) for f in forest)
+            in_f = any(inside(pt, forest[i]) for i in _near(fbucket, xm, ym))
             if in_w or riv:
                 lc = "W"
             elif in_f:
@@ -172,19 +237,29 @@ def classify(site, els, B):
             lr.append(lc)
 
             s_area, s_cnt = 0.0, 0
-            for (bx, by), a in bcent:
-                if abs(bx - xm) <= 50 and abs(by - ym) <= 50:
-                    s_area += a
-                    s_cnt += 1
+            for bx in range(int((xm - 50) // CELL), int((xm + 50) // CELL) + 1):
+                for by in range(int((ym - 50) // CELL), int((ym + 50) // CELL) + 1):
+                    for i in bgrid.get((bx, by), ()):
+                        (cx, cy), a = bcent[i]
+                        if abs(cx - xm) <= 50 and abs(cy - ym) <= 50:
+                            s_area += a
+                            s_cnt += 1
             ratio = s_area / (CELL * CELL)
             d = 0 if s_cnt == 0 else (1 if ratio < 0.10 else (2 if ratio < 0.26 else 3))
             dr.append(d)
             ar.append(round(ratio, 4))
             cr.append(s_cnt)
+
+            hits = set()
+            for i in _near(rbucket, xm, ym):
+                if dist_seg(pt, rsegs[i][0], rsegs[i][1]) < CELL * 0.5:
+                    hits.add(rroad[i])
+            rr_.append(len(hits))
         land.append(lr)
         den.append(dr)
         area_sum.append(ar)
         cnt.append(cr)
+        roadn.append(rr_)
 
     land = smooth_land(land)
 
@@ -204,7 +279,7 @@ def classify(site, els, B):
 
     return dict(bld=bld, bcent=bcent, forest=forest, water=water, roads=roads,
                 streams=streams, elev=elev, land=land, ter=terr, den=den,
-                area=area_sum, bcount=cnt, military=mil,
+                area=area_sum, bcount=cnt, roadn=roadn, military=mil,
                 proj=(KX, KY), bbox=B)
 
 
@@ -223,43 +298,136 @@ def hex_distance(a, b):
     return max(abs(q1 - q2), abs(rr1 - rr2), abs(s1 - s2))
 
 
-MIN_OBJ_GAP = 7
+def _clusters(cells):
+    seen, out = set(), []
+    for start in cells:
+        if start in seen:
+            continue
+        stack, cl = [start], []
+        seen.add(start)
+        while stack:
+            c, r = stack.pop()
+            cl.append((c, r))
+            for n in hex_neighbors(c, r):
+                if n in cells and n not in seen:
+                    seen.add(n)
+                    stack.append(n)
+        out.append(cl)
+    return out
 
 
-def pick_objectives(T, D, E):
-    cands = []
+def pick_objectives(M):
+    """挑 7 个目标点并分成 6.1 的四类（核心区 / 边缘区 / 交通枢纽 / 高地观测哨）。
+
+    每类有自己的打分函数与名额，先满足约束最紧的类别；间距不够时逐格放宽，
+    但绝不低于 MIN_OBJ_GAP 的一半——宁可报错也不出非法图。
+    """
+    T, D, E, R = M["ter"], M["den"], M["elev"], M["roadn"]
     ev = sorted(v for row in E for v in row)
     lo, hi = ev[0], ev[-1]
-    for r in range(N):
-        for c in range(N):
-            if T[r][c] == "W":
-                continue
-            if r < 3 or r > N - 4 or c < 3 or c > N - 4:
-                continue
-            score = D[r][c] * 6 + (E[r][c] - lo) / max(1.0, hi - lo) * 10
-            cands.append((score, r, c))
-    cands.sort(reverse=True)
-    out = []
+    p90 = ev[int(len(ev) * 0.90)]
 
-    def far(r, c):
-        return all(hex_distance((c, r), (cc, rr)) >= MIN_OBJ_GAP for _, rr, cc in out)
+    def ok(c, r):
+        return (EDGE_MARGIN <= c < N - EDGE_MARGIN and EDGE_MARGIN <= r < N - EDGE_MARGIN
+                and T[r][c] != "W")
 
-    for _, r, c in cands:
-        if len(out) >= 5:
-            break
-        if far(r, c):
-            out.append((0, r, c))
-    if len(out) < 5:
-        # 候选点不够时逐步放宽，但绝不低于下限的一半——宁可报错也不出非法图
-        for gap in range(MIN_OBJ_GAP - 1, MIN_OBJ_GAP // 2 - 1, -1):
+    dense = {(c, r) for r in range(N) for c in range(N) if D[r][c] == 3}
+    # 簇按「规模降序 + 最小格坐标」定序：dense 是集合，等规模簇的先后否则不确定
+    clusters = sorted(_clusters(dense),
+                      key=lambda cl: (-len(cl), min(p[1] for p in cl), min(p[0] for p in cl)))
+    core_rep = {}
+    for cl in clusters:
+        mx = sum(c for c, _ in cl) / len(cl)
+        my = sum(r for _, r in cl) / len(cl)
+        rep = min(cl, key=lambda p: ((p[0] - mx) ** 2 + (p[1] - my) ** 2, p[1], p[0]))
+        if not ok(*rep):
+            # 簇心落在边缘带 / 水面：退到簇内离簇心最近的合法格；整簇都不合法才换下一簇
+            valid = [p for p in cl if ok(*p)]
+            if not valid:
+                continue
+            rep = min(valid, key=lambda p: ((p[0] - mx) ** 2 + (p[1] - my) ** 2, p[1], p[0]))
+        core_rep = {rep: len(cl)}
+        break
+
+    def score_core(c, r):
+        return core_rep.get((c, r))
+
+    def score_hub(c, r):
+        return R[r][c] if R[r][c] >= 2 else None
+
+    def score_height(c, r):
+        if D[r][c] > 1 or E[r][c] < p90:
+            return None
+        return (E[r][c] - lo) / max(1.0, hi - lo) * 10
+
+    def score_edge(c, r):
+        if D[r][c] < 1:
+            return None
+        adj = sum(1 for n in hex_neighbors(c, r) if n in dense)
+        return adj * 2 + D[r][c]
+
+    scorers = {"core": score_core, "hub": score_hub, "height": score_height, "edge": score_edge}
+    chosen = []
+
+    def take(scorer, kind, limit):
+        got = 0
+        cands = []
+        for r in range(N):
+            for c in range(N):
+                if not ok(c, r):
+                    continue
+                s = scorer(c, r)
+                if s is None:
+                    continue
+                cands.append((s, r, c))
+        cands.sort(key=lambda x: (-x[0], x[1], x[2]))
+        for gap in range(MIN_OBJ_GAP, MIN_OBJ_GAP // 2 - 1, -1):
             for _, r, c in cands:
-                if len(out) >= 5:
+                if got >= limit:
                     break
-                if all((r, c) != (rr, cc) and hex_distance((c, r), (cc, rr)) >= gap for _, rr, cc in out):
-                    out.append((0, r, c))
-            if len(out) >= 5:
+                if any((c, r) == (cc, rr) or hex_distance((c, r), (cc, rr)) < gap for cc, rr, _ in chosen):
+                    continue
+                chosen.append((c, r, kind))
+                got += 1
+            if got >= limit:
                 break
-    return [(i + 1, c, r) for i, (_, r, c) in enumerate(out)]
+        return got
+
+    for kind, quota in OBJ_QUOTA:
+        take(scorers[kind], kind, quota)
+
+    if len(chosen) < OBJ_TOTAL:
+        def score_any(c, r):
+            return D[r][c] * 6 + (E[r][c] - lo) / max(1.0, hi - lo) * 10
+
+        def kind_of(c, r):
+            if R[r][c] >= 2:
+                return "hub"
+            if E[r][c] >= p90 and D[r][c] <= 1:
+                return "height"
+            return "edge"
+
+        got = 0
+        cands = []
+        for r in range(N):
+            for c in range(N):
+                if ok(c, r):
+                    cands.append((score_any(c, r), r, c))
+        cands.sort(key=lambda x: (-x[0], x[1], x[2]))
+        for gap in range(MIN_OBJ_GAP, MIN_OBJ_GAP // 2 - 1, -1):
+            for _, r, c in cands:
+                if len(chosen) >= OBJ_TOTAL:
+                    break
+                if any((c, r) == (cc, rr) or hex_distance((c, r), (cc, rr)) < gap for cc, rr, _ in chosen):
+                    continue
+                chosen.append((c, r, kind_of(c, r)))
+                got += 1
+            if len(chosen) >= OBJ_TOTAL:
+                break
+
+    if len(chosen) < OBJ_TOTAL:
+        raise RuntimeError(f"目标点不足：{len(chosen)}/{OBJ_TOTAL}（间距下限 {MIN_OBJ_GAP // 2}）")
+    return [{"id": f"O{i + 1}", "hex": [c, r], "kind": k} for i, (c, r, k) in enumerate(chosen)]
 
 
 def smooth_land(L):
@@ -303,7 +471,6 @@ def shade(E):
 
 def render(site, M):
     T, D, E, L = M["ter"], M["den"], M["elev"], M["land"]
-    S = M["proj"]
     B = M["bbox"]
 
     def mp(x, y):
@@ -320,36 +487,44 @@ def render(site, M):
       '</pattern>')
     a('<pattern id="den2" width="7" height="7" patternUnits="userSpaceOnUse">'
       '<path d="M0 7L7 0" stroke="#B9A47E" stroke-width="1.1" opacity="0.85"/></pattern>')
-    a(f'<clipPath id="mapclip"><rect x="{OX-10}" y="{OY-10}" width="2190" height="2200"/></clipPath>')
-    a('</defs>')
+    a(f'<clipPath id="mapclip"><rect x="{OX-10*U:.0f}" y="{OY-10*U:.0f}" width="{MAPW+30*U:.0f}" '
+      f'height="{MAPH+30*U:.0f}"/></clipPath>')
 
-    a(f'<text x="120" y="66" fill="#EDE8DC" font-size="42" font-weight="500">'
-      f'{site["name"]} · {site["theme"]}</text>')
-    a(f'<text x="120" y="106" fill="#93A0AD" font-size="22">'
-      f'{site["id"]}　|　{site["region"]}　|　中心 {site["lat"]:.5f}N, {site["lon"]:.5f}E　|　'
-      f'3km × 3km · 30 × 30 六角格</text>')
-    a(f'<text x="120" y="140" fill="#6E7C8A" font-size="19">'
-      f'校验范围　S {B[0]:.5f}　W {B[1]:.5f}　N {B[2]:.5f}　E {B[3]:.5f}</text>')
-
+    # 底色按颜色合并成一条 path，再用 <use> 复用同一份几何画网格线，省掉一整套重复坐标
+    by_color = defaultdict(list)
     for r in range(N):
         for c in range(N):
-            a(f'<polygon points="{pts_attr(hexpts(c, r))}" fill="{BASE[M["land"][r][c]]}"/>')
+            by_color[L[r][c]].append(path_of(hexpts(c, r)))
+    for i, (k, d) in enumerate(sorted(by_color.items())):
+        a(f'<path id="land{i}" d="{" ".join(d)}"/>')
+    a('</defs>')
+
+    a(f'<text x="{OX:.0f}" y="{66*U:.0f}" fill="#EDE8DC" font-size="{42*U:.0f}" font-weight="500">'
+      f'{site["name"]} · {site["theme"]}</text>')
+    a(f'<text x="{OX:.0f}" y="{106*U:.0f}" fill="#93A0AD" font-size="{22*U:.0f}">'
+      f'{site["id"]}　|　{site["region"]}　|　中心 {site["lat"]:.5f}N, {site["lon"]:.5f}E　|　'
+      f'{KM:g}km × {KM:g}km · {N} × {N} 六角格</text>')
+    a(f'<text x="{OX:.0f}" y="{140*U:.0f}" fill="#6E7C8A" font-size="{19*U:.0f}">'
+      f'校验范围　S {B[0]:.5f}　W {B[1]:.5f}　N {B[2]:.5f}　E {B[3]:.5f}</text>')
+
+    for i, (k, _) in enumerate(sorted(by_color.items())):
+        a(f'<use href="#land{i}" fill="{BASE[k]}"/>')
 
     sh = shade(E)
+    shade_groups = defaultdict(list)
     for r in range(N):
         for c in range(N):
             v = sh[r][c]
             if abs(v) < 0.06:
                 continue
-            col = "#FFFFFF" if v > 0 else "#000000"
-            a(f'<polygon points="{pts_attr(hexpts(c, r))}" fill="{col}" opacity="{abs(v)*0.26:.3f}"/>')
+            shade_groups[("#FFFFFF" if v > 0 else "#000000", round(abs(v) * 0.26, 2))].append(
+                path_of(hexpts(c, r)))
+    for (col, op), d in sorted(shade_groups.items()):
+        a(f'<path d="{" ".join(d)}" fill="{col}" opacity="{op}"/>')
 
     a('<g clip-path="url(#mapclip)">')
 
-    fp = []
-    for f in M["forest"]:
-        f0 = [mp(x, y) for x, y in f]
-        fp.append("M" + " L".join(f"{x:.1f} {y:.1f}" for x, y in f0) + " Z")
+    fp = [path_of([mp(x, y) for x, y in f]) for f in M["forest"]]
     if fp:
         a(f'<path d="{" ".join(fp)}" fill="url(#wood)" fill-rule="evenodd" opacity="0.95"/>')
 
@@ -361,9 +536,8 @@ def render(site, M):
         r = min(N - 1, max(0, int((cy - (c % 2) * CELL / 2) / CELL)))
         d = D[r][c]
         if d == 0:
-            d = 1
-        pp = [mp(x, y) for x, y in p]
-        tiers[d].append("M" + " L".join(f"{x:.1f} {y:.1f}" for x, y in pp) + " Z")
+            continue
+        tiers[d].append(path_of([mp(x, y) for x, y in p]))
 
     for d in (1, 2, 3):
         if not tiers[d]:
@@ -390,75 +564,87 @@ def render(site, M):
 
     a('</g>')
 
-    gp = []
-    for r in range(N):
-        for c in range(N):
-            gp.append(pts_attr(hexpts(c, r)))
-    a('<g fill="none" stroke="#0B1016" stroke-width="1.3" opacity="0.55">')
-    for g in gp:
-        a(f'<polygon points="{g}"/>')
+    a(f'<g fill="none" stroke="#0B1016" stroke-width="{1.3*U**0.5:.1f}" opacity="0.55">')
+    for i in range(len(by_color)):
+        a(f'<use href="#land{i}"/>')
     a('</g>')
 
-    for i, c, r in M["obj"]:
+    for o in M["obj"]:
+        c, r = o["hex"]
         xm, ym = hex_m(c, r)
         cx, cy = px(xm), py(ym)
-        a(f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="26" fill="#0B1016" opacity="0.75"/>')
-        a(f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="21" fill="none" stroke="#E2574C" stroke-width="5"/>')
-        a(f'<text x="{cx:.0f}" y="{cy+8:.0f}" fill="#F3A19A" font-size="22" font-weight="500" '
-          f'text-anchor="middle">O{i}</text>')
+        col = OBJ_COLOR[o["kind"]]
+        a(f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="{26*U:.0f}" fill="#0B1016" opacity="0.75"/>')
+        a(f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="{21*U:.0f}" fill="none" stroke="{col}" '
+          f'stroke-width="{5*U:.0f}"/>')
+        a(f'<text x="{cx:.0f}" y="{cy+8*U:.0f}" fill="#F3EDE0" font-size="{22*U:.0f}" font-weight="500" '
+          f'text-anchor="middle">{o["id"]}</text>')
 
-    for c in range(0, N, 5):
+    for c in range(0, N, 10):
         xm, _ = hex_m(c, 0)
-        a(f'<text x="{px(xm):.0f}" y="{OY+2246:.0f}" fill="#5F6B78" font-size="18" text-anchor="middle">{c}</text>')
-    for r in range(0, N, 5):
+        a(f'<text x="{px(xm):.0f}" y="{BOT+86*U:.0f}" fill="#5F6B78" font-size="{18*U:.0f}" '
+          f'text-anchor="middle">{c}</text>')
+    for r in range(0, N, 10):
         xm, ym = hex_m(0, r)
-        a(f'<text x="{OX-58:.0f}" y="{py(ym)+7:.0f}" fill="#5F6B78" font-size="18" text-anchor="end">{r}</text>')
+        a(f'<text x="{OX-58*U:.0f}" y="{py(ym)+7*U:.0f}" fill="#5F6B78" font-size="{18*U:.0f}" '
+          f'text-anchor="end">{r}</text>')
 
     for i in range(5):
         la = B[0] + (B[2] - B[0]) * i / 4
         y = py((la - B[0]) * 111320.0)
-        a(f'<line x1="{OX-30}" y1="{y:.0f}" x2="{OX-18}" y2="{y:.0f}" stroke="#4A5561" stroke-width="2"/>')
-        a(f'<text x="{OX-38}" y="{y+6:.0f}" fill="#7C8894" font-size="16" text-anchor="end">{la:.4f}</text>')
+        a(f'<line x1="{OX-30*U:.0f}" y1="{y:.0f}" x2="{OX-18*U:.0f}" y2="{y:.0f}" stroke="#4A5561" '
+          f'stroke-width="{2*U:.0f}"/>')
+        a(f'<text x="{OX-38*U:.0f}" y="{y+6*U:.0f}" fill="#7C8894" font-size="{16*U:.0f}" '
+          f'text-anchor="end">{la:.4f}</text>')
     for i in range(5):
         lo = B[1] + (B[3] - B[1]) * i / 4
         x = px((lo - B[1]) * M["proj"][0])
-        a(f'<line x1="{x:.0f}" y1="{OY+2196}" x2="{x:.0f}" y2="{OY+2208}" stroke="#4A5561" stroke-width="2"/>')
-        a(f'<text x="{x:.0f}" y="{OY+2278:.0f}" fill="#7C8894" font-size="16" text-anchor="middle">{lo:.4f}</text>')
+        a(f'<line x1="{x:.0f}" y1="{BOT+36*U:.0f}" x2="{x:.0f}" y2="{BOT+48*U:.0f}" '
+          f'stroke="#4A5561" stroke-width="{2*U:.0f}"/>')
+        a(f'<text x="{x:.0f}" y="{BOT+118*U:.0f}" fill="#7C8894" font-size="{16*U:.0f}" '
+          f'text-anchor="middle">{lo:.4f}</text>')
 
     sx = OX
-    sy = OY + 2320
-    a(f'<line x1="{sx}" y1="{sy}" x2="{sx+1000*SCALE:.0f}" y2="{sy}" stroke="#C9D2DA" stroke-width="4"/>')
+    sy = BOT + 160 * U
+    a(f'<line x1="{sx}" y1="{sy}" x2="{sx+1000*SCALE:.0f}" y2="{sy}" stroke="#C9D2DA" '
+      f'stroke-width="{4*U:.0f}"/>')
     for i in (0, 1):
         xx = sx + i * 1000 * SCALE
-        a(f'<line x1="{xx:.0f}" y1="{sy-9}" x2="{xx:.0f}" y2="{sy+9}" stroke="#C9D2DA" stroke-width="4"/>')
-    a(f'<text x="{sx+1000*SCALE+16:.0f}" y="{sy+8}" fill="#C9D2DA" font-size="21">1 km</text>')
+        a(f'<line x1="{xx:.0f}" y1="{sy-9*U:.0f}" x2="{xx:.0f}" y2="{sy+9*U:.0f}" stroke="#C9D2DA" '
+          f'stroke-width="{4*U:.0f}"/>')
+    a(f'<text x="{sx+1000*SCALE+16*U:.0f}" y="{sy+8*U:.0f}" fill="#C9D2DA" '
+      f'font-size="{21*U:.0f}">1 km</text>')
 
-    a(f'<g transform="translate({VBW-150},{OY-40})">'
-      f'<path d="M0 40L0 -6M0 -6L-9 8M0 -6L9 8" stroke="#93A0AD" stroke-width="3.4" fill="none"/>'
-      f'<text x="0" y="-16" fill="#93A0AD" font-size="20" text-anchor="middle">N</text></g>')
+    a(f'<g transform="translate({VBW-150*U:.0f},{OY-40*U:.0f})">'
+      f'<path d="M0 {40*U:.0f}L0 {-6*U:.0f}M0 {-6*U:.0f}L{-9*U:.0f} {8*U:.0f}M0 {-6*U:.0f}L{9*U:.0f} {8*U:.0f}" '
+      f'stroke="#93A0AD" stroke-width="{3.4*U:.1f}" fill="none"/>'
+      f'<text x="0" y="{-16*U:.0f}" fill="#93A0AD" font-size="{20*U:.0f}" text-anchor="middle">N</text></g>')
 
-    ly = 2604
-    a(f'<text x="120" y="{ly}" fill="#93A0AD" font-size="20">地形</text>')
+    ly = BOT + 216 * U
+    a(f'<text x="{OX:.0f}" y="{ly:.0f}" fill="#93A0AD" font-size="{20*U:.0f}">地形</text>')
     items = [("开阔地", "O"), ("缓丘", "h"), ("高地", "H"), ("树林", "F"), ("河流", "W")]
     for i, (lab, k) in enumerate(items):
-        x = 200 + i * 150
-        a(f'<rect x="{x}" y="{ly-15}" width="26" height="18" rx="3" fill="{BASE[k]}" stroke="#3A4550"/>')
-        a(f'<text x="{x+34}" y="{ly}" fill="#A9B4BF" font-size="19">{lab}</text>')
+        x = 200 * U + i * 150 * U
+        a(f'<rect x="{x:.0f}" y="{ly-15*U:.0f}" width="{26*U:.0f}" height="{18*U:.0f}" rx="{3*U:.0f}" '
+          f'fill="{BASE[k]}" stroke="#3A4550"/>')
+        a(f'<text x="{x+34*U:.0f}" y="{ly:.0f}" fill="#A9B4BF" font-size="{19*U:.0f}">{lab}</text>')
 
-    a(f'<text x="980" y="{ly}" fill="#93A0AD" font-size="20">建筑密度</text>')
+    a(f'<text x="{980*U:.0f}" y="{ly:.0f}" fill="#93A0AD" font-size="{20*U:.0f}">建筑密度</text>')
     for i, (lab, d) in enumerate([("零散", 1), ("村落", 2), ("密集街区", 3)]):
-        x = 1090 + i * 150
-        a(f'<rect x="{x}" y="{ly-15}" width="26" height="18" rx="3" fill="{DEN_COLOR[d]}" stroke="#3A4550"/>')
-        a(f'<text x="{x+34}" y="{ly}" fill="#A9B4BF" font-size="19">{lab}</text>')
+        x = 1090 * U + i * 150 * U
+        a(f'<rect x="{x:.0f}" y="{ly-15*U:.0f}" width="{26*U:.0f}" height="{18*U:.0f}" rx="{3*U:.0f}" '
+          f'fill="{DEN_COLOR[d]}" stroke="#3A4550"/>')
+        a(f'<text x="{x+34*U:.0f}" y="{ly:.0f}" fill="#A9B4BF" font-size="{19*U:.0f}">{lab}</text>')
 
-    a(f'<line x1="1580" y1="{ly-6}" x2="1620" y2="{ly-6}" stroke="#D9C58C" stroke-width="5"/>')
-    a(f'<text x="1628" y="{ly}" fill="#A9B4BF" font-size="19">道路</text>')
-    a(f'<line x1="1710" y1="{ly-6}" x2="1750" y2="{ly-6}" stroke="#4FA8D8" stroke-width="5"/>')
-    a(f'<text x="1758" y="{ly}" fill="#A9B4BF" font-size="19">河流</text>')
-    a(f'<circle cx="1846" cy="{ly-6}" r="12" fill="none" stroke="#E2574C" stroke-width="4"/>')
-    a(f'<text x="1866" y="{ly}" fill="#A9B4BF" font-size="19">目标点</text>')
-    a(f'<text x="120" y="{ly+44}" fill="#55616D" font-size="17">'
-      f'数据：OpenStreetMap contributors (ODbL) + EU-DEM v1.1 25m　|　'
+    a(f'<text x="{1580*U:.0f}" y="{ly:.0f}" fill="#93A0AD" font-size="{20*U:.0f}">目标点</text>')
+    for i, (k, lab) in enumerate(OBJ_KIND.items()):
+        x = 1670 * U + i * 190 * U
+        a(f'<circle cx="{x:.0f}" cy="{ly-6*U:.0f}" r="{11*U:.0f}" fill="none" stroke="{OBJ_COLOR[k]}" '
+          f'stroke-width="{4*U:.0f}"/>')
+        a(f'<text x="{x+18*U:.0f}" y="{ly:.0f}" fill="#A9B4BF" font-size="{18*U:.0f}">{lab}</text>')
+
+    a(f'<text x="{OX:.0f}" y="{ly+44*U:.0f}" fill="#55616D" font-size="{17*U:.0f}">'
+      f'数据：OpenStreetMap contributors (ODbL) + Mapzen Terrain Tiles（AWS Open Data）　|　'
       f'自绘六角格，未使用境外地图瓦片　|　坐标为推演范围，不作导航用途</text>')
     a("</svg>")
     return "\n".join(s)
@@ -470,7 +656,7 @@ def build(site, outdir):
     B = bbox((site["lat"], site["lon"]), KM)
     print(f"[{site['id']}] classify ({len(els)} el)", file=sys.stderr)
     M = classify(site, els, B)
-    M["obj"] = pick_objectives(M["ter"], M["den"], M["elev"])
+    M["obj"] = pick_objectives(M)
 
     svg = render(site, M)
     svg_path = os.path.join(outdir, site["id"] + ".svg")
@@ -490,21 +676,24 @@ def build(site, outdir):
         "center": {"lat": site["lat"], "lon": site["lon"]},
         "bbox": {"south": round(B[0], 6), "west": round(B[1], 6),
                  "north": round(B[2], 6), "east": round(B[3], 6)},
-        "grid": {"cols": N, "rows": N, "hex_m": int(CELL), "size_m": 3000},
+        "grid": {"cols": N, "rows": N, "hex_m": int(CELL), "size_m": int(KM * 1000)},
         "military_in_bbox": M["military"],
         "composition": stats,
-        "objectives": [{"id": f"O{i}", "hex": [c, r]} for i, c, r in M["obj"]],
+        "objectives": M["obj"],
         "terrain": M["ter"],
         "landcover": M["land"],
         "building_density": M["den"],
         "elevation_m": [[round(v, 1) for v in row] for row in M["elev"]],
-        "sources": ["OpenStreetMap contributors (ODbL)", "EU-DEM v1.1 25m via opentopodata.org"],
+        "sources": ["OpenStreetMap contributors (ODbL)",
+                    "Mapzen Terrain Tiles (AWS Open Data, elevation-tiles-prod)"],
         "note": ("坐标供校验；地形由真实地理数据推算，六角格为推演抽象，不作导航用途。"
                  "terrain / landcover / building_density / elevation_m 均为 [row][col]，"
-                 "row 0 = 最南一行、col 0 = 最西一列（R-1.1：左下为 [0,0]，row 增大向北）。"),
+                 "row 0 = 最南一行、col 0 = 最西一列（R-1.1：左下为 [0,0]，row 增大向北）。"
+                 "objectives[].kind 取 core / edge / hub / height，对应 6.1 的四类控点。"),
     }
     write_json(os.path.join(outdir, site["id"] + ".json"), cfg)
-    print(f"[{site['id']}] ok  {stats}  obj={M['obj']}", file=sys.stderr)
+    print(f"[{site['id']}] ok  {stats}  obj={[(o['id'], o['hex'], o['kind']) for o in M['obj']]}",
+          file=sys.stderr)
     return cfg
 
 
@@ -512,7 +701,8 @@ if __name__ == "__main__":
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     sites = json.load(open(os.path.join(root, "tools", "atlas_sites.json"), encoding="utf-8"))
     which = sys.argv[1] if len(sys.argv) > 1 else None
-    outdir = os.path.join(root, "Dev", "Maps")
+    outdir = os.environ.get("ATLAS_OUTDIR") or os.path.join(root, "Dev", "Maps")
+    os.makedirs(outdir, exist_ok=True)
     fails = []
     for s in sites:
         if which and s["id"] != which:
