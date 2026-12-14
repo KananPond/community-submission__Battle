@@ -7,19 +7,19 @@
 - `src/sim/`：**M2 模拟引擎**——四相位回合、C2 延迟、迷雾、命中/穿甲/压制/解体、间瞄与友伤
 - `src/bots/` + `scripts/match.js`：对局运行器，进程内 bot 与子进程 bot 走同一个 `plan(view)` 接口
 
-不是玩具：`node scripts/match.js` 能完整打完 36 回合（3 阶段 × 12），20 张地图 × 3 组对阵全部零失败。
+不是玩具：`node scripts/match.js` 能完整打完 60 回合（3 阶段 × 20），20 张地图 × 3 组对阵全部零失败。
 
-> 规则依据：[../Docs/RULES.md](../Docs/RULES.md) v0.8 · 协议条款 `R-9`、时序 `R-3`、战斗 `R-4`
+> 规则依据：[../Docs/RULES.md](../Docs/RULES.md) v0.12 · 协议条款 `R-9`、时序 `R-3`、战斗 `R-4`
 
 ## 跑起来
 
 ```bash
 cd Dev/Exp_js
-node --test                    # 75 个测试（协议 + 数据 + 引擎不变量）
+node --test                    # 147 个测试（协议 + 数据 + 引擎不变量）
 node scripts/check.js          # 自检：目录 + 协议 + 负例
 node scripts/demo.js           # 端到端：一帧 State/Orders 往返
 node scripts/match.js          # 打一局（默认 c01，12 回合）
-node scripts/match.js --turns 36 --verbose   # 打满 3 阶段并逐条打印交火
+node scripts/match.js --turns 60 --verbose   # 打满 3 阶段并逐条打印交火
 node scripts/audit_catalog.mjs # 装备数值对账（catalog ↔ Docs/EQUIPMENT.md）
 ```
 
@@ -58,7 +58,7 @@ scripts/check.js         自检（含 10 个负例）
 scripts/demo.js          一帧往返回演
 scripts/match.js         对局 CLI
 scripts/audit_catalog.mjs 装备数值对账
-test/                    75 个测试（协议 49 + 引擎 26）
+test/                    147 个测试（协议 57 + 数据 11 + 六角 6 + 引擎 73）
 ```
 
 ## 协议要点（实现时最容易踩的几处）

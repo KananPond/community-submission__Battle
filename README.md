@@ -4,7 +4,7 @@
 
 社区自建「AI 算法对抗大赛」的工程仓库：LLM 限时用 Go 研发 bot，bot 与 bot 在确定性营级战术兵棋中对战，赛后用 Glicko-2 出天梯图。
 
-> 当前状态：**M2 模拟核心已跑通**（Go 与 JS 双实现，行为对齐），规则仍是 v0.8 草案。
+> 当前状态：**M3 规则草案机制已落引擎**（Go 与 JS 双实现，行为对齐），规则是 v0.12 草案，裁判链（`judge`）待接。
 > 开发在 `Dev/`；`Battle/` 是正式发布区，只放已冻结的产物。
 
 ## 一句话说明
@@ -51,18 +51,18 @@ cd Dev/Src_go
 go build ./...
 
 go run ./cmd/arena check                  # 自检：装备目录 + 20 张地图 + 协议往返 + 跑三回合
-go run ./cmd/arena run --turns 36         # 打满 3 阶段
-go test ./...                             # 39 项测试
+go run ./cmd/arena run --turns 60         # 打满 3 阶段（3×20）
+go test ./...                             # 62 项测试
 ```
 
-M2 模拟核心已经跑通：20 张地图 × 3 组对阵全部零失败，同种子可逐字节复现。
+M3 规则草案机制已经跑通：协议 v2、目标指示、电战、无人机、战机池与制空检定、多路径胜负；同种子可逐字节复现。
 `judge` / `orbat` / `rating` / `replay` 仍是桩，详见 [Dev/Src_go/README.md](Dev/Src_go/README.md) 与 [Dev/PLAN.md](Dev/PLAN.md)。
 
 ## 文档入口
 
 | 文档 | 内容 |
 |---|---|
-| [Dev/Docs/RULES.md](Dev/Docs/RULES.md) | 比赛规则（**v0.8 草案**，未冻结） |
+| [Dev/Docs/RULES.md](Dev/Docs/RULES.md) | 比赛规则（**v0.12 草案**，未冻结） |
 | [Dev/Docs/DESIGN.md](Dev/Docs/DESIGN.md) | 总设计：为什么这么定 |
 | [Dev/PLAN.md](Dev/PLAN.md) | M0~M8 里程碑与当前进度 |
 | [Dev/Docs/EQUIPMENT.md](Dev/Docs/EQUIPMENT.md) | 装备体系与外贸口径 |

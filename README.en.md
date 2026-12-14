@@ -4,7 +4,7 @@
 
 A community-built engineering repo for an "AI Algorithm Battle" competition: LLMs develop a bot in Go under a time limit, bots fight bots in a deterministic battalion-level tactical wargame, and results are ranked with Glicko-2.
 
-> Status: **M2 simulation core is up and running** (Go and JS implementations, behaviourally aligned); the rules are still a v0.8 draft.
+> Status: **M3 draft mechanics are in the engine** (Go and JS implementations, behaviourally aligned); the rules are a v0.12 draft, and the judge chain is still pending.
 > Development happens in `Dev/`; `Battle/` is the release area and only holds frozen artifacts.
 
 ## In one sentence
@@ -51,18 +51,18 @@ cd Dev/Src_go
 go build ./...
 
 go run ./cmd/arena check                  # self-check: catalog + 20 maps + protocol round-trip + 3 turns
-go run ./cmd/arena run --turns 36         # play all 3 stages
-go test ./...                             # 39 tests
+go run ./cmd/arena run --turns 60         # play all 3 stages (3×20)
+go test ./...                             # 62 tests
 ```
 
-The M2 simulation core is up: 20 maps x 3 matchups all complete without failure, and the same seed reproduces byte-for-byte.
+The M3 draft mechanics are up: protocol v2, target indication, EW, UAVs, fighter pool with air-control checks, and multi-path victory; the same seed reproduces byte-for-byte.
 `judge` / `orbat` / `rating` / `replay` are still stubs. See [Dev/Src_go/README.md](Dev/Src_go/README.md) and [Dev/PLAN.md](Dev/PLAN.md).
 
 ## Documents
 
 | Document | Contents |
 |---|---|
-| [Dev/Docs/RULES.md](Dev/Docs/RULES.md) | Competition rules (**v0.8 draft**, not frozen) |
+| [Dev/Docs/RULES.md](Dev/Docs/RULES.md) | Competition rules (**v0.12 draft**, not frozen) |
 | [Dev/Docs/DESIGN.md](Dev/Docs/DESIGN.md) | Overall design: why the rules are what they are |
 | [Dev/PLAN.md](Dev/PLAN.md) | Milestones M0–M8 and current progress |
 | [Dev/Docs/EQUIPMENT.md](Dev/Docs/EQUIPMENT.md) | Equipment system and export-only policy |
