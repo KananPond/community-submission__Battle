@@ -31,5 +31,5 @@ rl.on('line', (line) => {
 
   if (!bot) bot = createSimpleBot({ side: state.side, name: `simple-${state.side}` });
   const { orders } = bot.plan(state);
-  process.stdout.write(`${JSON.stringify({ version: 1, orders })}\n`);
+  process.stdout.write(`${JSON.stringify({ version: 2, orders })}\n`);
 });

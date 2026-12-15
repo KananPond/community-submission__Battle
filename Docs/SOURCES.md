@@ -175,3 +175,34 @@
 - [3UBR6 侵彻值与 3UBR8 APDS 说明 — 网易](https://www.163.com/dy/article/IRLS14DN051597CR.html)
 - [VT-4 弹药（BTA-4 APFSDS 2km 600mm；BTJ1 破甲弹无公开破甲值） — 新浪军事](https://mil.sina.cn/sd/2018-10-15/detail-ifxeuwws4538712.d.html)
 - [AT-4（84mm / 有效 300m / 破甲 420mm） — 腾讯新闻](https://news.qq.com/rain/a/20200915A0J4LF00)
+
+## 7. M3 新增资产（2026-12 调研，对应 EQUIPMENT.md §8）
+
+> 电子战 / 反炮兵雷达 / 战机 / 无人机操作组。三类电战资产**全部只有展会与媒体口径**，无单装公开参数，一律标 `低`。
+
+**反炮兵雷达**
+
+- [SLC-2E（泰国采购 / 探测距离） — 网易](https://www.163.com/dy/article/K69A8SBH0553G8SB.html)
+- [SLC-2E（出口史与探测距离） — 搜狐](https://m.sohu.com/a/944154802_122471301/)
+- [AN/TPQ-53（成本 1100–1200 万、探测距离） — 搜狐](https://m.sohu.com/a/132495426_358040/)
+- [AN/TPQ-53 外贸版（新加坡 1.79 亿 / 6 套） — 网易](https://m.163.com/dy/article_cambrian/DH4ASH6B0515U4ES.html)
+- [1L260「动物园-1M」— 美陆军 ODIN 资料页](https://odin.t2com.army.mil/WEG/Asset/1L260_Zoopark-1M_Russian_Mobile_Counter-Battery_Radar)
+- [1L260-E（销往阿尔及利亚、GM-5971 底盘与参数） — 腾讯新闻](https://new.qq.com/rain/a/20220505A03NFQ00)
+
+**电子战（干扰 / 探测）**
+
+- [R-330Zh「Zhitel」不出口 — technology.org](https://www.technology.org/2025/10/10/ukraine-destroyed-yet-another-very-expensive-russian-ew-system/)
+- [俄「反无人机穹顶」河内首展 — 卫星通讯社中文](https://cdn.sputniknews.cn/20261211/1074612862.html)
+- [SkyHunter-4PC / Radeskan — vietnam.vn](https://www.vietnam.vn/el/nga-lan-dau-tien-gioi-thieu-du-an-vom-phong-thu-chong-uav-tai-viet-nam)
+- [中国电科「天穹」体系化出口 — 新浪](http://cj.sina.com.cn/articles/view/4062110281/f21ee249072031pir)
+
+**战机**
+
+- [J-10CE（参数与孟加拉报价） — 搜狐](https://m.sohu.com/a/1101780343_121118975/)
+- [J-10CE（巴基斯坦 24 架 15 亿） — 头条](https://m.toutiao.com/article/7695238513234641451/)
+- [F-16V（巴林 7000 万 / 架） — china-arms](https://www.china-arms.com/2019/11/j10ce-cheap-but-difficult-to-export/)
+- [F-16V（8 架 13 亿） — 搜狐](https://m.sohu.com/a/1069225354_121118976)
+- [Su-30SME（白俄 / 缅甸 / 亚美尼亚单价） — 头条](https://baijiahao.baidu.com/s?id=1825293051896588610)
+- [Su-30SM（参数与售价区间） — 头条](https://m.toutiao.com/article/7507356840880046644/)
+
+> 无人机操作组造价**无公开单列价**，按「整机价 ×12.5%」推算（EQUIPMENT.md §8.0 第 2 条），不列来源链接。

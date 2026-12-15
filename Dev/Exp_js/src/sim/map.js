@@ -126,7 +126,7 @@ export function createMap(raw) {
     terrain,
     density,
     elev,
-    objectives: (raw.objectives ?? []).map((o) => ({ id: o.id, pos: o.hex ?? o.pos })),
+    objectives: buildObjectives({ raw, grid, density, elev }),
     raw,
     warnings,
     code,
@@ -139,6 +139,73 @@ export function createMap(raw) {
     /** 建筑密度分级 0~3，U/u 才有意义。 */
     buildingDensity: (pos) => density[pos[1]]?.[pos[0]] ?? 0,
   };
+}
+
+/**
+ * 目标点（R-1.3）：`hex` → `pos`，`kind` 由地图数据决定。
+ *
+ * 地图 json 里带 `kind` 就直接用；缺了才按 R-1.3 的四类口径自动分类。
+ * 分类逻辑与规则一致的部分照抄（core 恰好 1 个、优先级 core > hub > height > edge、每类至少 1 个），
+ * 但「建筑密度 ≥26%」「该格有道路且 3 格内有桥梁」「2 格内道路格 ≥4」在现有地图数据里没有可直接读的字段——
+ * 这里用 `building_density` 分档（0~3）与高程归一做代理，`hub` 因无道路层只能靠补齐规则兜底。
+ */
+function buildObjectives({ raw, grid, density, elev }) {
+  const list = (raw.objectives ?? []).map((o) => ({
+    id: o.id,
+    pos: o.hex ?? o.pos,
+    kind: o.kind ?? null,
+  }));
+  if (list.length === 0) return list;
+  if (list.every((o) => typeof o.kind === 'string')) return list;
+
+  // 高程归一：全图 min/max
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const row of elev) {
+    for (const v of row) {
+      if (typeof v !== 'number') continue;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+  }
+  const span = hi > lo ? hi - lo : 0;
+  const elevNorm = (pos) => (span === 0 ? 0 : ((elev[pos[1]]?.[pos[0]] ?? lo) - lo) / span);
+  const dens = (pos) => (density[pos[1]]?.[pos[0]] ?? 0) / 3;
+  // R-1.3 的选点打分：建筑密度 × 6 + 高程归一 × 10
+  const score = (o) => dens(o.pos) * 6 + elevNorm(o.pos) * 10;
+
+  const ranked = list.slice().sort((a, b) => score(b) - score(a) || (a.id < b.id ? -1 : 1));
+  const unassigned = new Set(ranked);
+
+  // core：建筑密度最高者，恰好 1 个
+  const core = ranked.slice().sort((a, b) => dens(b.pos) - dens(a.pos) || score(b) - score(a) || (a.id < b.id ? -1 : 1))[0];
+  core.kind = 'core';
+  unassigned.delete(core);
+
+  // height：高程归一 ≥ 0.7
+  for (const o of ranked) {
+    if (!unassigned.has(o)) continue;
+    if (elevNorm(o.pos) >= 0.7) {
+      o.kind = 'height';
+      unassigned.delete(o);
+    }
+  }
+
+  // hub：现有地图数据没有道路 / 桥梁层，无法按口径判定，留给下面的补齐规则
+  for (const o of ranked) {
+    if (!unassigned.has(o)) continue;
+    o.kind = 'edge';
+    unassigned.delete(o);
+  }
+
+  // 补齐：四类每类至少 1 个，不足时由打分次高点按 core > hub > height > edge 归类
+  for (const kind of ['hub', 'height', 'edge']) {
+    if (list.some((o) => o.kind === kind)) continue;
+    const pick = ranked.find((o) => o.kind === 'edge');
+    if (pick) pick.kind = kind;
+  }
+  void grid;
+  return list;
 }
 
 /** 列出全部地图（读 index.json，不逐张打开）。 */

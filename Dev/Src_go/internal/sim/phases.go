@@ -7,26 +7,31 @@ import (
 	"firefight/internal/protocol"
 )
 
-// 四相位的具体实现。engine.go 负责时序，这里负责每一步「怎么算」。
+// 战斗核心相位：engine.go 负责时序，这里负责每一步「怎么算」。
+// 语义与参考实现 Dev/Exp_js/src/sim/engine.js 一一对应（v2 + M3）。
+//
+// 间瞄 / 空袭 / 拔雷达 / 电战 / 无人机放飞 / 目标点 / 回合末在 phases_m3.go，
+// 这里只负责：命令提升、连部覆盖、直射、移动（含机会射击与对空）、压制与单位存亡。
 
 // ---------------------------------------------------------------------------
 // 待生效命令 → 本回合生效（R-3.5.3）
 // ---------------------------------------------------------------------------
 
+// promotePending 把到点的主行动提升为本回合生效。
 func promotePending(e *Engine) {
 	for _, u := range sortedUnits(e) {
 		p := u.Pending
 		if p == nil || p.ReadyTurn > e.Turn {
 			continue
 		}
-		u.Pending = nil
 		order := p.Order
+		u.Pending = nil
 
 		switch order.Type {
 		case protocol.OrderMove:
 			// 路径首格必须还在脚下，否则中途被打退/推挤过，这条路径作废
 			if len(order.Path) == 0 || !order.Path[0].Equal(u.Pos) {
-				pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectInvalidPath})
+				rejectOrder(e, u, order, protocol.RejectInvalidPath)
 				break
 			}
 			act := order
@@ -34,47 +39,24 @@ func promotePending(e *Engine) {
 			u.MoveQueue = append([]protocol.Pos(nil), order.Path[1:]...)
 
 		case protocol.OrderIndirectFire:
-			if !HasIndirectCapability(u) {
-				pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectOutOfRange})
-				break
-			}
-			queueMission(e, u, order, "indirect")
+			queueIndirect(e, u, order)
 
-		case protocol.OrderAirStrike:
-			if e.Sorties[u.Side] <= 0 {
-				pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectInsufficientAmmo})
-				break
-			}
-			e.Sorties[u.Side]--
-			queueMission(e, u, order, "air")
+		case protocol.OrderGuide:
+			applyGuide(e, u, order)
 
-		case protocol.OrderAbort:
-			before := len(e.Missions)
-			kept := e.Missions[:0]
-			for _, m := range e.Missions {
-				if m.OrderID != order.OrderID {
-					kept = append(kept, m)
-					continue
-				}
-				// R-4.6：间瞄下达时已出库扣弹，abort 成功则原额返还；空袭不占本单位弹药
-				if m.Kind != "air" {
-					if shooter, ok := e.ByID[m.Shooter]; ok {
-						shooter.Ammo[protocol.AmmoHE] += m.Rounds
-					}
-				}
-			}
-			e.Missions = kept
-			pushEvent(e, Event{"type": "abort", "unit": u.ID, "cancelled": before - len(e.Missions)})
+		case protocol.OrderLaunchUAV:
+			applyLaunchUav(e, u, order)
 
-		case protocol.OrderPosture:
-			u.Posture = order.Value
-			u.Active = nil
+		case protocol.OrderAirDefense:
+			act := order
+			u.Active = &act
+			u.AdActive = true
 
 		case protocol.OrderConceal:
 			u.Concealed = canConceal(e, u)
+			// 隐蔽失败的原因不是「路径」——早先复用了 INVALID_PATH，回执会误导 bot
 			if !u.Concealed {
-				// 隐蔽失败的原因不是「路径」——用 INVALID_PATH 会误导 bot 去重算路径
-				pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectConcealFailed})
+				rejectOrder(e, u, order, protocol.RejectConcealFailed)
 			}
 			act := order
 			u.Active = &act
@@ -85,6 +67,10 @@ func promotePending(e *Engine) {
 				sec = [2]float64{order.Sector[0], order.Sector[1]}
 			}
 			u.Overwatch = &Overwatch{Sector: sec}
+			act := order
+			u.Active = &act
+
+		case protocol.OrderSupply:
 			act := order
 			u.Active = &act
 
@@ -100,24 +86,64 @@ func promotePending(e *Engine) {
 	}
 }
 
+// promoteFree 把到点的自由命令提升为本回合生效。排序按 (unit_id, order_id) 升序，保证确定性。
+func promoteFree(e *Engine) {
+	var due []*FreeEntry
+	rest := make([]*FreeEntry, 0, len(e.FreeQueue))
+	for _, en := range e.FreeQueue {
+		if en.ReadyTurn <= e.Turn {
+			due = append(due, en)
+		} else {
+			rest = append(rest, en)
+		}
+	}
+	e.FreeQueue = rest
+
+	sort.SliceStable(due, func(i, j int) bool {
+		if due[i].UnitID != due[j].UnitID {
+			return due[i].UnitID < due[j].UnitID
+		}
+		return due[i].OrderID < due[j].OrderID
+	})
+
+	for _, en := range due {
+		u, ok := e.ByID[en.UnitID]
+		if !ok || u.Destroyed {
+			continue
+		}
+		switch en.Order.Type {
+		case protocol.OrderEWToggle:
+			applyEwToggle(e, u, en.Order)
+		case protocol.OrderAirStrike:
+			queueAirMission(e, u, en.Order)
+		case protocol.OrderStrikeRadar:
+			queueRadarMission(e, u, en.Order)
+		case protocol.OrderPosture:
+			u.Posture = en.Order.Value
+		case protocol.OrderAbort:
+			applyAbort(e, u, en.Order)
+		}
+	}
+}
+
 // updateNet 算连部覆盖 → in_net（R-3.5.1）。未编入机动连的单位挂营部。
 func updateNet(e *Engine) {
 	for _, u := range sortedUnits(e) {
-		if hasSubstring(u.Kind, "battalion_hq") {
+		if isBattalionHq(u) {
 			u.InNet = true
 			continue
 		}
 		var anchor *Unit
-		for _, h := range e.Units {
-			if h.Destroyed || h.Side != u.Side {
+		for _, h := range sortedUnits(e) {
+			if h.Side != u.Side {
 				continue
 			}
 			if u.Co != "" {
-				if h.Co == u.Co && hasSubstring(h.Kind, "company_hq") {
+				if h.Co == u.Co && isCompanyHq(h) {
 					anchor = h
 					break
 				}
-			} else if hasSubstring(h.Kind, "battalion_hq") {
+			} else if isBattalionHq(h) {
 				anchor = h
 				break
 			}
@@ -136,6 +162,7 @@ type moveRecord struct {
 	from, to protocol.Pos
 }
 
+// pendingShot 是一次待结算的直射。相位内先全部算完再统一应用（R-3.1）。
 type pendingShot struct {
 	shooter    *Unit
 	target     *Unit
@@ -158,7 +185,7 @@ func phaseDirectFire(e *Engine) {
 
 		target, ok := e.ByID[order.Target]
 		if !ok || target.Destroyed || target.Side == u.Side {
-			pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectUnitDestroyed})
+			rejectOrder(e, u, order, protocol.RejectUnitDestroyed)
 			continue
 		}
 		// R-4.4：同格不适用直射，交给压制相位的混战
@@ -168,17 +195,19 @@ func phaseDirectFire(e *Engine) {
 
 		vis := VisibilityOf(e, u.Side, target.ID)
 		if vis == "" {
-			pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectNoLOS})
+			rejectOrder(e, u, order, protocol.RejectNoLOS)
 			continue
 		}
 
 		// last_known 只能对着**过期位置**做压制射击（R-1.4.5），不能读真实坐标
 		aimPos := target.Pos
 		if vis == protocol.ConfidenceLastKnown {
-			aimPos = e.Sight[u.Side][target.ID].Pos
+			if rec, ok := e.Sight[u.Side][target.ID]; ok && rec != nil {
+				aimPos = rec.Pos
+			}
 		}
 		if !HasLOS(e.Map, u.Pos, aimPos) {
-			pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectNoLOS})
+			rejectOrder(e, u, order, protocol.RejectNoLOS)
 			continue
 		}
 
@@ -188,16 +217,16 @@ func phaseDirectFire(e *Engine) {
 		}
 		weapon := SelectWeapon(u, ammo)
 		if weapon == nil {
-			pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectInsufficientAmmo})
+			rejectOrder(e, u, order, protocol.RejectInsufficientAmmo)
 			continue
 		}
 		if u.Ammo[ammo] <= 0 {
-			pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectInsufficientAmmo})
+			rejectOrder(e, u, order, protocol.RejectInsufficientAmmo)
 			continue
 		}
 		rangeHex := protocol.Distance(u.Pos, aimPos)
 		if rangeHex > weapon.RangeM/100 {
-			pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectOutOfRange})
+			rejectOrder(e, u, order, protocol.RejectOutOfRange)
 			continue
 		}
 
@@ -205,7 +234,7 @@ func phaseDirectFire(e *Engine) {
 		u.FiredThisTurn = true
 		shots = append(shots, pendingShot{
 			shooter: u, target: target, weapon: weapon, ammo: ammo,
-			rangeHex: rangeHex, visibility: vis,
+			rangeHex: rangeHex, visibility: vis, hasty: false,
 		})
 	}
 
@@ -263,9 +292,9 @@ func markRevealed(e *Engine, toSide string, u *Unit, rng int) {
 	if rng <= 3 {
 		conf = protocol.ConfidenceIdentified
 	}
-	if !ok || rank(conf) > rank(rec.Confidence) {
+	if !ok || rec == nil || rank(conf) > rank(rec.Confidence) {
 		e.Sight[toSide][u.ID] = &SightRecord{
-			Confidence: conf, Pos: u.Pos, LastSeenTurn: e.Turn,
+			Confidence: conf, Pos: u.Pos, LastSeenTurn: e.Turn, Stale: false,
 		}
 		return
 	}
@@ -275,18 +304,40 @@ func markRevealed(e *Engine, toSide string, u *Unit, rng int) {
 }
 
 // ---------------------------------------------------------------------------
-// 相位 2：移动 + 机会射击
+// 相位 2：移动 + 机会射击 + 对空
 // ---------------------------------------------------------------------------
-
-const maxMoveSteps = 12
 
 func phaseMovement(e *Engine) {
 	for _, u := range sortedUnits(e) {
 		u.MP = allowance(u)
 	}
 
-	for step := 0; step < maxMoveSteps; step++ {
-		movers := make([]*Unit, 0, len(e.Units))
+	// R-2.9：上回合被干扰的无人机，本回合移动相位被迫向外挪 1 格
+	// 用 JamPrevTurn 而不是 JamSeenTurn：后者在 tickUavJamming 里已被刷新成本回合值。
+	for _, u := range sortedUnits(e) {
+		if !u.IsUav {
+			continue
+		}
+		if u.JamPrevTurn != e.Turn-1 {
+			continue
+		}
+		if !inEnemyZone(e, u.Side, u.Pos) {
+			continue
+		}
+		out := outwardStep(e, u)
+		if out[0] < 0 {
+			continue
+		}
+		prev := u.Pos
+		u.Pos = out
+		u.MovedThisTurn = true
+		u.Facing = int(math.Round(Bearing(prev, out)))
+		pushEvent(e, Event{"type": "uav_forced_out", "unit": u.ID, "pos": out})
+	}
+
+	const maxSteps = 12
+	for step := 0; step < maxSteps; step++ {
+		var movers []*Unit
 		for _, u := range sortedUnits(e) {
 			// R-3.0#2 / R-3.2：开过火的单位本回合不能再移动（move-or-fire，不可绕过）
 			if !u.FiredThisTurn && len(u.MoveQueue) > 0 && u.MP > 0 && u.Cohesion != protocol.CohesionRout {
@@ -303,18 +354,37 @@ func phaseMovement(e *Engine) {
 			next := u.MoveQueue[0]
 			cost := stepCost(e, u, next)
 
-			if isInf(cost) {
-				pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectInvalidPath})
+			if isInf(cost) || math.IsNaN(cost) {
+				var act protocol.Order
+				if u.Active != nil {
+					act = *u.Active
+				}
+				rejectOrder(e, u, act, protocol.RejectInvalidPath)
 				u.MoveQueue = nil
 				continue
 			}
 			// 行军态的机动加成已经在 allowance() 里乘到 MP 上了，这里不能再除一次
-			if cost > u.MP+1e-9 {
+			eff := cost
+			if eff > u.MP+1e-9 {
 				u.MoveQueue = nil // 本回合走不到了，下回合重新下命令
 				continue
 			}
-			if stackCount(e, next, u.Side) >= protocol.StackLimit {
-				pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectStackFull})
+			// R-2.9 硬边界：无人机在敌方禁飞区边缘终止，不能穿越
+			if u.IsUav && inEnemyZone(e, u.Side, next) {
+				var act protocol.Order
+				if u.Active != nil {
+					act = *u.Active
+				}
+				rejectOrder(e, u, act, protocol.RejectUAVJammed)
+				u.MoveQueue = nil
+				continue
+			}
+			if !u.IsUav && stackCount(e, next, u.Side) >= protocol.StackLimit {
+				var act protocol.Order
+				if u.Active != nil {
+					act = *u.Active
+				}
+				rejectOrder(e, u, act, protocol.RejectStackFull)
 				u.MoveQueue = nil
 				continue
 			}
@@ -325,11 +395,11 @@ func phaseMovement(e *Engine) {
 
 			prev := u.Pos
 			u.Pos = next
-			u.MP -= cost
+			u.MP -= eff
 			u.MoveQueue = u.MoveQueue[1:]
 			u.MovedThisTurn = true
 			u.Concealed = false // R-2.7 移动即刻解除隐蔽
-			u.Facing = int(math.Round(NormDeg(Bearing(prev, next))))
+			u.Facing = int(math.Round(Bearing(prev, next)))
 			if u.Active == nil || u.Active.Type != protocol.OrderMove {
 				u.Active = &protocol.Order{Type: protocol.OrderMove, Path: []protocol.Pos{prev, next}}
 			}
@@ -352,11 +422,73 @@ func phaseMovement(e *Engine) {
 			u.MovedThisTurn = true
 		}
 	}
+
+	// R-4.5：对空裁决在移动相位结束时做
+	phaseAirDefense(e)
 }
 
+// outwardStep 让无人机往外挪一格：选离最近敌方干扰组最远、且不在任何禁飞区内的邻格。
+// 没有可用邻格时返回 {-1,-1}（地图内不可能出现的坐标）。
+func outwardStep(e *Engine, u *Unit) protocol.Pos {
+	jammers := enemyJammers(e, u.Side)
+	type cand struct {
+		p protocol.Pos
+		d int
+	}
+	var cands []cand
+	for _, p := range protocol.Neighbors(u.Pos) {
+		if !e.Map.InBounds(p) || inEnemyZone(e, u.Side, p) {
+			continue
+		}
+		nearest := math.MaxInt
+		for _, j := range jammers {
+			if d := protocol.Distance(j.Pos, p); d < nearest {
+				nearest = d
+			}
+		}
+		cands = append(cands, cand{p: p, d: nearest})
+	}
+	if len(cands) == 0 {
+		return protocol.Pos{-1, -1}
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		if cands[i].d != cands[j].d {
+			return cands[i].d > cands[j].d
+		}
+		if cands[i].p[0] != cands[j].p[0] {
+			return cands[i].p[0] < cands[j].p[0]
+		}
+		return cands[i].p[1] < cands[j].p[1]
+	})
+	return cands[0].p
+}
+
+// uavMoveMP 是无人机的每回合移动力：小型 6 格 / 中大型 10 格（R-2.9）。
+// 小型机判定口径：catalog 的 role / special（RULES 未逐型号给定）。
+func uavMoveMP(u *Unit) float64 {
+	for _, r := range UAV.SmallRoles {
+		if u.Role == r {
+			return float64(UAV.MPSmall)
+		}
+	}
+	for _, s := range u.Special {
+		for _, want := range UAV.SmallSpecials {
+			if s == want {
+				return float64(UAV.MPSmall)
+			}
+		}
+	}
+	return float64(UAV.MPMedium)
+}
+
+// allowance 是单位本回合的移动力（R-1.2 / R-2.5 / R-2.4）。
 func allowance(u *Unit) float64 {
+	dom := domainOf(u)
+	if dom == "air" {
+		return uavMoveMP(u)
+	}
 	var mp float64
-	if domainOf(u) == "inf" {
+	if dom == "inf" {
 		mp = Movement.FootMP
 	} else {
 		speed := u.SpeedKmh
@@ -376,7 +508,11 @@ func allowance(u *Unit) float64 {
 	return mp
 }
 
+// stepCost 是走进某一格的移动力消耗。空中单位不受地面地形限制（R-2.9）。
 func stepCost(e *Engine, u *Unit, p protocol.Pos) float64 {
+	if domainOf(u) == "air" {
+		return 1
+	}
 	return e.Map.MoveCost(p, MoveOpts{
 		Amphibious: u.Amphibious,
 		Foot:       domainOf(u) == "inf",
@@ -401,6 +537,7 @@ func opportunityFire(e *Engine, movedNow []moveRecord) {
 			if !InSector(watcher.Overwatch.Sector, Bearing(watcher.Pos, mv.to)) {
 				continue
 			}
+
 			vis := VisibilityOf(e, watcher.Side, mv.unit.ID)
 			if vis == "" {
 				continue
@@ -408,8 +545,8 @@ func opportunityFire(e *Engine, movedNow []moveRecord) {
 			if !HasLOS(e.Map, watcher.Pos, mv.to) {
 				continue
 			}
-			rangeHex := protocol.Distance(watcher.Pos, mv.to)
 
+			rangeHex := protocol.Distance(watcher.Pos, mv.to)
 			ammo := pickAmmoFor(watcher, mv.unit)
 			if ammo == "" {
 				continue
@@ -471,14 +608,18 @@ func retreatStep(e *Engine, u *Unit) (protocol.Pos, bool) {
 	}
 	type cand struct {
 		pos  protocol.Pos
-		rank float64
+		rank int
 	}
 	var cands []cand
 	for _, p := range protocol.Neighbors(u.Pos) {
-		if !e.Map.InBounds(p) || isInf(stepCost(e, u, p)) {
+		if !e.Map.InBounds(p) {
 			continue
 		}
-		cands = append(cands, cand{pos: p, rank: float64((p[1] - u.Pos[1]) * dir)})
+		c := stepCost(e, u, p)
+		if isInf(c) || math.IsNaN(c) {
+			continue
+		}
+		cands = append(cands, cand{pos: p, rank: (p[1] - u.Pos[1]) * dir})
 	}
 	sort.SliceStable(cands, func(i, j int) bool {
 		if cands[i].rank != cands[j].rank {
@@ -497,12 +638,53 @@ func retreatStep(e *Engine, u *Unit) (protocol.Pos, bool) {
 	return protocol.Pos{}, false
 }
 
+// phaseAirDefense 是对空裁决（R-4.5）。
+// 防空单位不暴露自身位置——击落事件里不带 shooter 坐标，State 也不因此把它标成 revealed。
+func phaseAirDefense(e *Engine) {
+	var shooters []*Unit
+	for _, u := range sortedUnits(e) {
+		if u.AdActive {
+			shooters = append(shooters, u)
+		}
+	}
+	if len(shooters) == 0 {
+		return
+	}
+	var uavs []*Unit
+	for _, u := range sortedUnits(e) {
+		if u.IsUav {
+			uavs = append(uavs, u)
+		}
+	}
+	if len(uavs) == 0 {
+		return
+	}
+
+	adjudicated := map[string]bool{}
+	for _, r := range resolveAirDefense(e, shooters, uavs, adjudicated) {
+		uav, ok := e.ByID[r.Uav]
+		// 友军裁决不占名额，同一架无人机可能被友军与敌方各裁决一次；
+		// 若前一发已把它打下来，后一发不该再记一条命中事件。
+		if !ok || uav.Destroyed {
+			continue
+		}
+		pushEvent(e, Event{
+			"type": "air_defense", "shooter": r.Shooter, "uav": r.Uav,
+			"range": r.Range, "hit": r.Hit,
+		})
+		if !r.Hit {
+			continue
+		}
+		loseUav(e, uav, "shot_down")
+	}
+}
+
 // ---------------------------------------------------------------------------
 // 相位 3：压制
 // ---------------------------------------------------------------------------
 
 func phaseSuppression(e *Engine) {
-	// 第 1 步：同格混战（R-4.4）
+	// 第 1 步：同格混战（R-4.4）。空中单位不进混战
 	type hexGroup struct {
 		pos       protocol.Pos
 		blue, red []*Unit
@@ -510,6 +692,9 @@ func phaseSuppression(e *Engine) {
 	groups := map[string]*hexGroup{}
 	var keys []string
 	for _, u := range sortedUnits(e) {
+		if domainOf(u) == "air" {
+			continue
+		}
 		k := u.Pos.Key()
 		g, ok := groups[k]
 		if !ok {
@@ -530,7 +715,7 @@ func phaseSuppression(e *Engine) {
 			continue
 		}
 		res := ResolveCQB(g.blue, g.red, e.Map.Cover(g.pos), e.RNG)
-		applyCQB(e, g.pos, res)
+		applyCqb(e, g.pos, res)
 	}
 
 	// 第 2 步：累积压制
@@ -541,8 +726,11 @@ func phaseSuppression(e *Engine) {
 		e.suppBuffer[u.ID] = 0
 	}
 
-	// 第 3 步：凝聚力
+	// 第 3 步：凝聚力（空中单位没有凝聚力）
 	for _, u := range sortedUnits(e) {
+		if domainOf(u) == "air" {
+			continue
+		}
 		s := u.Suppression
 		if s >= Suppression.RoutAt && u.Cohesion != protocol.CohesionRout {
 			u.Cohesion = protocol.CohesionRout
@@ -565,10 +753,9 @@ func phaseSuppression(e *Engine) {
 		maybeBreakUp(e, u)
 	}
 
-	// 第 5 步：溃散后撤。恢复计数只在回合末维护（R-3.3 第 5 步 / R-3.5.2），
-	// 这里清零会让 rout 单位永远攒不满 RoutRecoverTurns。
+	// 第 5 步：溃散后撤（R-3.3 / R-3.5.2：这里只后撤，不清零 routTurns，恢复在回合末判定）
 	for _, u := range sortedUnits(e) {
-		if u.Cohesion != protocol.CohesionRout {
+		if u.Cohesion != protocol.CohesionRout || domainOf(u) == "air" {
 			continue
 		}
 		if back, ok := retreatStep(e, u); ok {
@@ -578,12 +765,9 @@ func phaseSuppression(e *Engine) {
 
 	// 目标点控制（R-1.3：压制相位之后结算）
 	updateObjectives(e)
-
-	// 提前判胜（R-7.3）
-	checkEarlyVictory(e)
 }
 
-func applyCQB(e *Engine, pos protocol.Pos, res CQBOutcome) {
+func applyCqb(e *Engine, pos protocol.Pos, res CQBOutcome) {
 	apply := func(side string, list []CQBResult) {
 		for _, r := range list {
 			u := r.Unit
@@ -620,7 +804,7 @@ func applyCQB(e *Engine, pos protocol.Pos, res CQBOutcome) {
 // 所以 5 人仍是班。这一点以前在文档里是缺口，引擎里明确处理。
 func maybeBreakUp(e *Engine, u *Unit) {
 	n := u.Strength
-	// R-2.3.2：0 人即消灭
+	// R-2.3.2：0 人步兵已经不是单位，直接判歼灭
 	if n <= 0 {
 		killUnit(e, u, other(u.Side))
 		return
@@ -628,14 +812,7 @@ func maybeBreakUp(e *Engine, u *Unit) {
 	if n >= 5 {
 		return
 	}
-	// R-2.3.4：降级时 formed 一律转 shaken，rout/shaken 保持原状态；隐蔽立即解除
-	demote := func() {
-		if u.Cohesion == protocol.CohesionFormed {
-			u.Cohesion = protocol.CohesionShaken
-			u.CohesionTurn = e.Turn
-		}
-		u.Concealed = false
-	}
+
 	switch {
 	case n == 4 && u.Form == protocol.FormSquad:
 		splitSquad(e, u)
@@ -643,21 +820,33 @@ func maybeBreakUp(e *Engine, u *Unit) {
 		u.Form = protocol.FormTeam
 		u.Parent = u.ID
 		u.Strength = 3
-		demote()
+		demoteCohesion(e, u)
 		pushEvent(e, Event{"type": "reform", "unit": u.ID, "form": "team", "strength": 3})
 	case n == 2 && u.Form == protocol.FormSquad:
 		u.Form = protocol.FormTeam
 		u.Parent = u.ID
 		u.Strength = 2
-		demote()
+		demoteCohesion(e, u)
 		pushEvent(e, Event{"type": "reform", "unit": u.ID, "form": "team", "strength": 2})
 	case n == 1 && u.Form != protocol.FormStraggler:
 		u.Form = protocol.FormStraggler
 		u.Parent = u.ID
 		u.Strength = 1
-		demote()
+		demoteCohesion(e, u)
 		pushEvent(e, Event{"type": "reform", "unit": u.ID, "form": "straggler", "strength": 1})
 	}
+}
+
+// demoteCohesion 是降级后的凝聚力与隐蔽（R-2.3.4）。
+//
+// 只有 formed 才会降为 shaken；已经是 rout/shaken 的不再往下掉。
+// 无论原状态如何，降级都解除隐蔽——散开的小组不可能还藏着。
+func demoteCohesion(e *Engine, u *Unit) {
+	if u.Cohesion == protocol.CohesionFormed {
+		u.Cohesion = protocol.CohesionShaken
+		u.CohesionTurn = e.Turn
+	}
+	u.Concealed = false
 }
 
 // splitSquad 把 4 人班拆成两个 2 人小组（R-2.3.2 / R-2.3.3 / R-2.3.5）。
@@ -670,13 +859,9 @@ func splitSquad(e *Engine, u *Unit) {
 	u.Parent = u.ID
 	u.Strength = 2
 	u.Ammo[protocol.AmmoSmallArms] = a
-	u.Concealed = false
-	// R-2.3.4：只有 formed 才转 shaken，rout 保持 rout
-	if u.Cohesion == protocol.CohesionFormed {
-		u.Cohesion = protocol.CohesionShaken
-		u.CohesionTurn = e.Turn
-	}
+	demoteCohesion(e, u) // R-2.3.4：只有 formed 转 shaken，rout 保持 rout；同时解除隐蔽
 
+	// twin 在 u 改完之后才复制，所以凝聚力 / 隐蔽 / 轻武器分配都继承自 a 组
 	twin := u.clone()
 	twin.ID = u.ID + "b"
 	twin.Strength = 2
@@ -695,6 +880,8 @@ func splitSquad(e *Engine, u *Unit) {
 	twin.OWUsed = false
 	twin.MovedThisTurn = false
 	twin.FiredThisTurn = false
+	twin.LaunchedThisTurn = false
+	twin.AdActive = false
 
 	e.Units = append(e.Units, twin)
 	sort.Slice(e.Units, func(i, j int) bool { return e.Units[i].ID < e.Units[j].ID })
@@ -706,17 +893,18 @@ func splitSquad(e *Engine, u *Unit) {
 	resolveStackOverflow(e, u.Pos, u.Side)
 }
 
+// resolveStackOverflow 把超限的堆叠推到相邻空格（无人机不占地面堆叠）。
 func resolveStackOverflow(e *Engine, pos protocol.Pos, side string) {
 	var here []*Unit
-	for _, x := range e.Units {
-		if !x.Destroyed && x.Side == side && x.Pos.Equal(pos) {
+	for _, x := range sortedUnits(e) {
+		if !x.IsUav && x.Side == side && x.Pos.Equal(pos) {
 			here = append(here, x)
 		}
 	}
 	if len(here) <= protocol.StackLimit {
 		return
 	}
-	sort.Slice(here, func(i, j int) bool { return here[i].ID < here[j].ID })
+	// sortedUnits 已按 id 升序，here 因此有序：前 StackLimit 个留在原格
 	for _, u := range here[protocol.StackLimit:] {
 		var cands []protocol.Pos
 		for _, p := range protocol.Neighbors(pos) {
@@ -726,7 +914,8 @@ func resolveStackOverflow(e *Engine, pos protocol.Pos, side string) {
 			if stackCount(e, p, side) >= protocol.StackLimit {
 				continue
 			}
-			if isInf(stepCost(e, u, p)) {
+			c := stepCost(e, u, p)
+			if isInf(c) || math.IsNaN(c) {
 				continue
 			}
 			cands = append(cands, p)
@@ -745,411 +934,15 @@ func resolveStackOverflow(e *Engine, pos protocol.Pos, side string) {
 }
 
 // ---------------------------------------------------------------------------
-// 相位 4：间瞄 / 空袭（结算 T−1 下达的任务）
-// ---------------------------------------------------------------------------
-
-func queueMission(e *Engine, u *Unit, order protocol.Order, kind string) {
-	target := protocol.Pos{}
-	if order.TargetPos != nil {
-		target = *order.TargetPos
-	}
-
-	if kind == "air" {
-		// 空袭是离场支援（R-4.5）：不占本单位弹药，只耗架次；威力按航空炸弹算
-		pen := 90
-		id := u.ID + "-air" + itoa(e.Turn)
-		e.Missions = append(e.Missions, &Mission{
-			ID: id, OrderID: firstNonEmpty(order.ID, id), Side: u.Side, Shooter: u.ID,
-			Weapon: Weapon{
-				ID: "air_bomb", Kind: "rocket", Model: "航空炸弹",
-				Caliber: "250mm", RangeM: 999999, PenMM: &pen, Count: 1,
-			},
-			Rounds: 1, Target: target, ArriveTurn: e.Turn + 1, Kind: kind,
-			AcceptFratricide: order.AcceptFratricide != nil && *order.AcceptFratricide,
-			AbortIfWarning:   order.AbortIfWarning == nil || *order.AbortIfWarning,
-		})
-		u.FiredThisTurn = true
-		pushEvent(e, Event{
-			"type": "mission-queued", "unit": u.ID, "target": target,
-			"rounds": 1, "arrive": e.Turn + 1, "kind": kind,
-		})
-		return
-	}
-
-	// 挑射程最远的间瞄武器
-	var weapon *Weapon
-	for i := range u.Weapons {
-		w := &u.Weapons[i]
-		if w.Kind != "howitzer" && w.Kind != "mortar" && w.Kind != "rocket" {
-			continue
-		}
-		if weapon == nil || w.RangeM > weapon.RangeM {
-			weapon = w
-		}
-	}
-	if weapon == nil {
-		return
-	}
-
-	rounds := 1
-	if order.Rounds != nil {
-		rounds = *order.Rounds
-	}
-	if max := u.Ammo[protocol.AmmoHE]; rounds > max {
-		rounds = max
-	}
-	if rounds <= 0 {
-		pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectInsufficientAmmo})
-		return
-	}
-	// R-4.6：下达时即出库扣除，abort 成功则返还
-	u.Ammo[protocol.AmmoHE] -= rounds
-	u.FiredThisTurn = true
-
-	rangeHex := protocol.Distance(u.Pos, target)
-
-	// 友伤预警（R-5.2）：默认 accept_fratricide=false → 半径内有友军就拒绝
-	accept := order.AcceptFratricide != nil && *order.AcceptFratricide
-	if !accept {
-		radius := Indirect.FFWarningRadius
-		for _, x := range e.Units {
-			if x.Destroyed || x.Side != u.Side {
-				continue
-			}
-			if protocol.Distance(x.Pos, target) <= radius {
-				u.Ammo[protocol.AmmoHE] += rounds // 返还
-				pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectFFBlocked})
-				return
-			}
-		}
-	}
-
-	if rangeHex > weapon.RangeM/100 {
-		u.Ammo[protocol.AmmoHE] += rounds
-		pushEvent(e, Event{"type": "reject", "unit": u.ID, "reason": protocol.RejectOutOfRange})
-		return
-	}
-
-	id := u.ID + "-m" + itoa(e.Turn)
-	e.Missions = append(e.Missions, &Mission{
-		ID: id, OrderID: firstNonEmpty(order.ID, id), Side: u.Side, Shooter: u.ID,
-		Weapon: *weapon, Rounds: rounds, Target: target,
-		ArriveTurn:       e.Turn + 1, // R-3.4：T 下达、T+1 落点
-		Kind:             kind,
-		AcceptFratricide: accept,
-		AbortIfWarning:   order.AbortIfWarning == nil || *order.AbortIfWarning,
-	})
-	pushEvent(e, Event{
-		"type": "mission-queued", "unit": u.ID, "target": target,
-		"rounds": rounds, "arrive": e.Turn + 1, "kind": kind,
-	})
-}
-
-func phaseIndirect(e *Engine) {
-	var due []*Mission
-	rest := make([]*Mission, 0, len(e.Missions))
-	for _, m := range e.Missions {
-		if m.ArriveTurn == e.Turn {
-			due = append(due, m)
-		} else {
-			rest = append(rest, m)
-		}
-	}
-	e.Missions = rest
-
-	sort.Slice(due, func(i, j int) bool { return due[i].ID < due[j].ID })
-
-	for _, m := range due {
-		radius := Indirect.SplashRadius
-		if m.Kind == "air" {
-			radius = Indirect.AirSplashRadius
-		}
-
-		// abort_if_warning：结算前一刻有友军进入半径则自动撤销（R-5.2）
-		if m.AbortIfWarning {
-			blocked := false
-			for _, x := range e.Units {
-				if x.Destroyed || x.Side != m.Side {
-					continue
-				}
-				if protocol.Distance(x.Pos, m.Target) <= radius {
-					blocked = true
-					break
-				}
-			}
-			if blocked && !m.AcceptFratricide {
-				pushEvent(e, Event{"type": "mission-aborted", "unit": m.Shooter, "reason": protocol.RejectFFBlocked})
-				continue
-			}
-		}
-
-		impact := scatter(e, m)
-		pk := Indirect.RoundPk
-		if m.Kind == "air" {
-			pk = Indirect.AirRoundPk
-		}
-		pk *= guideBonus(e, m)
-		pushEvent(e, Event{
-			"type": "impact", "unit": m.Shooter, "target": m.Target,
-			"impact": impact, "rounds": m.Rounds, "kind": m.Kind,
-		})
-
-		for _, u := range sortedUnits(e) {
-			d := protocol.Distance(u.Pos, impact)
-			if d > radius {
-				continue
-			}
-			splashFactor := Indirect.SplashFactor
-			if d == 0 {
-				splashFactor = 1
-			}
-			r := ResolveIndirectHit(IndirectInput{
-				Target: u, Weapon: &m.Weapon, Rounds: m.Rounds,
-				Pk: pk, SplashFactor: splashFactor,
-				CoverRank: e.Map.Cover(u.Pos), RNG: e.RNG,
-			})
-			friendly := u.Side == m.Side
-			if friendly {
-				// R-5.3：友伤照打，但不算敌方得分；这里只处理伤害与压制
-				cause := protocol.FFIndirect
-				if m.Kind == "air" {
-					cause = protocol.FFAir
-				}
-				pushEvent(e, Event{"type": "friendly-fire", "unit": u.ID, "cause": cause})
-			}
-			// 间瞄在压制相位之后结算，所以不能走 suppBuffer（那批已经在第 3 相位应用完了）
-			if r.Suppression > 0 {
-				u.Suppression = clamp01(u.Suppression + r.Suppression)
-			}
-			if r.Casualties > 0 {
-				u.Strength -= r.Casualties
-				if u.Strength < 0 {
-					u.Strength = 0
-				}
-				pushEvent(e, Event{
-					"type": "casualty", "unit": u.ID, "n": r.Casualties,
-					"left": u.Strength, "cause": "indirect",
-				})
-			}
-			if r.Damaged {
-				u.Damaged = true
-			}
-			if r.Killed {
-				by := other(m.Side)
-				if friendly {
-					by = m.Side
-				}
-				killUnit(e, u, by)
-			}
-		}
-	}
-
-	// 间瞄在压制相位之后结算，补做一次 R-2.3.2 判定，避免下一帧 State 出现 squad 3 人这类非法组合。
-	if len(due) > 0 {
-		for _, u := range sortedUnits(e) {
-			if domainOf(u) != "inf" {
-				continue
-			}
-			maybeBreakUp(e, u)
-		}
-	}
-}
-
-// scatter 处理落点散布（R-3.4）。
-func scatter(e *Engine, m *Mission) protocol.Pos {
-	if Indirect.Scatter <= 0 {
-		return m.Target
-	}
-	if e.RNG.Chance(Indirect.ScatterBias) {
-		return m.Target
-	}
-	var around []protocol.Pos
-	for _, p := range protocol.Neighbors(m.Target) {
-		if e.Map.InBounds(p) {
-			around = append(around, p)
-		}
-	}
-	if len(around) == 0 {
-		return m.Target
-	}
-	return around[e.RNG.Int(len(around))]
-}
-
-// guideBonus 是前观修正：落点 3 格内有己方 guide 单位则精度提升（R-2.6）。TBD。
-func guideBonus(e *Engine, m *Mission) float64 {
-	for _, u := range e.Units {
-		if u.Destroyed || u.Side != m.Side || u.Active == nil {
-			continue
-		}
-		if u.Active.Type == protocol.OrderGuide && protocol.Distance(u.Pos, m.Target) <= 3 {
-			return 1.25
-		}
-	}
-	return 1
-}
-
-// ---------------------------------------------------------------------------
-// 回合末
-// ---------------------------------------------------------------------------
-
-func endOfTurn(e *Engine) {
-	for _, u := range sortedUnits(e) {
-		if u.Cohesion == protocol.CohesionRout {
-			// R-3.3 第 5 步 / R-3.5.2：压制未降到恢复门槛以下就重新累计
-			if u.Suppression >= Suppression.RecoverBelow {
-				u.RoutTurns = 0
-			} else {
-				u.RoutTurns++
-				if u.RoutTurns >= Cohesion.RoutRecoverTurns && u.CohesionTurn != e.Turn {
-					u.Cohesion = protocol.CohesionShaken
-					u.CohesionTurn = e.Turn
-					pushEvent(e, Event{"type": "recover", "unit": u.ID, "to": "shaken"})
-				}
-			}
-		} else if u.Cohesion == protocol.CohesionShaken &&
-			u.Suppression < Suppression.RecoverBelow && u.CohesionTurn != e.Turn {
-			// 当回合刚被打散的班组不能立刻恢复——刚散就重组，等于没散
-			u.Cohesion = protocol.CohesionFormed
-			u.CohesionTurn = e.Turn
-			pushEvent(e, Event{"type": "recover", "unit": u.ID, "to": "formed"})
-		}
-
-	}
-
-	// 烟幕消散
-	for k, t := range e.Smoke {
-		if t <= 1 {
-			delete(e.Smoke, k)
-		} else {
-			e.Smoke[k] = t - 1
-		}
-	}
-
-	// R-1.4.5：视野刷新依赖本回合的 MovedThisTurn（移动暴露修正），
-	// 必须先刷视野再清回合标志，否则"移动"侦测档永远按静止算。
-	RefreshSight(e)
-	for _, u := range e.Units {
-		u.MovedThisTurn = false
-		u.FiredThisTurn = false
-		u.OWUsed = false
-	}
-	checkEarlyVictory(e)
-}
-
-// ---------------------------------------------------------------------------
-// 目标点与胜负
-// ---------------------------------------------------------------------------
-
-func updateObjectives(e *Engine) {
-	for _, o := range e.Objectives {
-		nb := protocol.Neighbors(o.Pos)
-		zone := make([]protocol.Pos, 0, 7)
-		zone = append(zone, o.Pos)
-		zone = append(zone, nb[:]...)
-		count := map[string]int{protocol.SideBlue: 0, protocol.SideRed: 0}
-		for _, u := range e.Units {
-			if u.Destroyed {
-				continue
-			}
-			// R-1.3 有效战斗单位
-			if u.Cohesion == protocol.CohesionRout || u.Form == protocol.FormStraggler {
-				continue
-			}
-			inZone := false
-			for _, p := range zone {
-				if p.Equal(u.Pos) {
-					inZone = true
-					break
-				}
-			}
-			if inZone {
-				count[u.Side]++
-			}
-		}
-		owner := protocol.OwnerNeutral
-		if count[protocol.SideBlue] > 0 && count[protocol.SideRed] == 0 {
-			owner = protocol.SideBlue
-		} else if count[protocol.SideRed] > 0 && count[protocol.SideBlue] == 0 {
-			owner = protocol.SideRed
-		}
-		if owner != o.Owner {
-			pushEvent(e, Event{"type": "objective", "id": o.ID, "from": o.Owner, "to": owner})
-			o.Owner = owner
-		}
-	}
-}
-
-func checkEarlyVictory(e *Engine) {
-	alive := func(side string) []*Unit {
-		var out []*Unit
-		for _, u := range e.Units {
-			if !u.Destroyed && u.Side == side {
-				out = append(out, u)
-			}
-		}
-		return out
-	}
-
-	for _, side := range []string{protocol.SideBlue, protocol.SideRed} {
-		if len(alive(side)) == 0 {
-			e.Finished = true
-			e.Winner = other(side)
-			return
-		}
-	}
-
-	// R-7.3：一方同时控制全部目标点 → 立即获胜
-	// 注意目标点为空时必须先判非空，否则没有目标点的地图开局就"赢了"
-	if len(e.Objectives) > 0 {
-		for _, side := range []string{protocol.SideBlue, protocol.SideRed} {
-			all := true
-			for _, o := range e.Objectives {
-				if o.Owner != side {
-					all = false
-					break
-				}
-			}
-			if all {
-				e.Finished = true
-				e.Winner = side
-				return
-			}
-		}
-	}
-
-	// R-7.3：全营凝聚力崩溃 → 判负
-	for _, side := range []string{protocol.SideBlue, protocol.SideRed} {
-		list := alive(side)
-		var effective []*Unit
-		for _, u := range list {
-			if u.Form != protocol.FormStraggler {
-				effective = append(effective, u)
-			}
-		}
-		if len(effective) == 0 {
-			continue
-		}
-		allRout := true
-		for _, u := range effective {
-			if u.Cohesion != protocol.CohesionRout {
-				allRout = false
-				break
-			}
-		}
-		if allRout {
-			e.Finished = true
-			e.Winner = other(side)
-			return
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
 // 工具
 // ---------------------------------------------------------------------------
 
 func killUnit(e *Engine, u *Unit, bySide string) {
 	if u.Destroyed {
+		return
+	}
+	if u.IsUav {
+		loseUav(e, u, "destroyed")
 		return
 	}
 	eq := eqOf(u) // 先算当量再清零人数
@@ -1158,7 +951,26 @@ func killUnit(e *Engine, u *Unit, bySide string) {
 		u.Strength = 0
 	}
 	e.DefeatedEq[other(u.Side)] += eq
+	recordLoss(e, u)
+	// 操作组被毁 → 其控制的所有在空无人机失控坠毁
+	if isOperator(u) {
+		crashUavsOf(e, u)
+	}
 	pushEvent(e, Event{"type": "kill", "unit": u.ID, "by": bySide, "eq": round2(eq)})
+}
+
+// recordLoss 是 R-7.4 减分：按**单位**计（不按 eq 当量）。
+func recordLoss(e *Engine, u *Unit) {
+	l := e.Stats.Losses[u.Side]
+	if domainOf(u) == "inf" {
+		l.Infantry++
+	}
+	if u.Class == protocol.ClassArmor {
+		l.Armor++
+	}
+	if HasIndirectCapability(u) {
+		l.Battery++
+	}
 }
 
 // eqOf 是歼灭当量（R-2.3.6）：步兵按人数/6，其余 1。
@@ -1187,10 +999,11 @@ func addSuppression(e *Engine, u *Unit, n float64) {
 	e.suppBuffer[u.ID] += n
 }
 
+// stackCount 数某格某方的堆叠数；无人机不占地面堆叠。
 func stackCount(e *Engine, pos protocol.Pos, side string) int {
 	n := 0
 	for _, u := range e.Units {
-		if !u.Destroyed && u.Side == side && u.Pos.Equal(pos) {
+		if !u.Destroyed && !u.IsUav && u.Side == side && u.Pos.Equal(pos) {
 			n++
 		}
 	}
@@ -1205,33 +1018,4 @@ func canConceal(e *Engine, u *Unit) bool {
 		return false
 	}
 	return e.Map.Code(u.Pos) == "U" // R-2.7：只有建筑群，零散建筑不行
-}
-
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
-func itoa(v int) string {
-	if v == 0 {
-		return "0"
-	}
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	var buf [20]byte
-	i := len(buf)
-	for v > 0 {
-		i--
-		buf[i] = byte('0' + v%10)
-		v /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
 }

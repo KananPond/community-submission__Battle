@@ -8,7 +8,7 @@
 - `submission/`：交卷目录
 - `replays/`：本地回放输出
 
-> 规则见 [Dev/Docs/RULES.md](../../Docs/RULES.md)（当前 v0.8 草案，未冻结）。协议字段已在 M1 定型，
+> 规则见 [Dev/Docs/RULES.md](../../Docs/RULES.md)（当前 v0.12 草案，未冻结）。协议字段已在 M1 定型，
 > `bot/main.go` 是可跑通的模板——它每回合朝最近目标点走一格、看得见就开火，能完整打一局。
 > 调试图只是图池的一小部分——比赛用的 15 张地形更复杂，全部源文件见 [Dev/Maps](../../Maps/)。
 
@@ -17,7 +17,7 @@
 ```bash
 cd Dev/Src_go
 go build -o mybot.exe ./workspace/bot
-go run ./cmd/arena run --bot-blue ./mybot.exe --turns 36
+go run ./cmd/arena run --bot-blue ./mybot.exe --turns 60
 ```
 
 改 `bot/main.go` 里的 `plan()` 就是改你的指挥逻辑。两个硬要求：

@@ -2,11 +2,11 @@
 
 Go 工程，`Battle/` 冻结版的全部代码来源。
 
-**M2 模拟核心已跑通**：`go run ./cmd/arena run --turns 36` 能打满一局，
+**M3 规则草案机制已落地**：`go run ./cmd/arena run --turns 60` 能打满一局（3 阶段 × 20），
 20 张地图 × 3 组对阵全部零失败。移植基准是 `Dev/Exp_js`（同种子下的
 60 局统计几乎重合：平均射击 95 vs 92、击毁 13 vs 13、胜负 31:29 vs 29:31）。
 
-> 规则见 [../Docs/RULES.md](../Docs/RULES.md)（v0.8 草案）· 设计见 [../Docs/DESIGN.md](../Docs/DESIGN.md) · 计划见 [../PLAN.md](../PLAN.md)
+> 规则见 [../Docs/RULES.md](../Docs/RULES.md)（v0.12 草案）· 设计见 [../Docs/DESIGN.md](../Docs/DESIGN.md) · 计划见 [../PLAN.md](../PLAN.md)
 
 ## 跑起来
 
@@ -16,16 +16,16 @@ go build ./...
 
 go run ./cmd/arena check                 # 自检：装备目录 + 20 张地图 + 协议往返 + 跑三回合
 go run ./cmd/arena run                   # 打一局（c01，CN vs RU，12 回合）
-go run ./cmd/arena run --turns 36 --verbose   # 打满 3 阶段并逐条打印交火
+go run ./cmd/arena run --turns 60 --verbose   # 打满 3 阶段并逐条打印交火
 go run ./cmd/arena run --map c11-litol --blue US --red CN --seed 7
-go test ./...                            # 39 项测试
+go test ./...                            # 62 项测试
 ```
 
 接自己的 bot（子进程，stdin/stdout 逐行 JSON）：
 
 ```bash
 go build -o mybot.exe ./workspace/bot
-go run ./cmd/arena run --bot-blue ./mybot.exe --turns 36
+go run ./cmd/arena run --bot-blue ./mybot.exe --turns 60
 ```
 
 无第三方依赖，Go ≥ 1.21 即可。

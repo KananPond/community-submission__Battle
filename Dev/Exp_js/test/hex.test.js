@@ -9,6 +9,7 @@ import {
   inBounds,
   key,
 } from '../src/protocol/hex.js';
+import { GRID } from '../src/protocol/version.js';
 
 test('六邻格：偶数列与奇数列的偏移不同', () => {
   // 偶数列：邻格在同列 r±1，以及 c±1 的 r 与 r-1
@@ -55,8 +56,9 @@ test('路径连续性', () => {
 
 test('边界判定', () => {
   assert.equal(inBounds([0, 0]), true);
-  assert.equal(inBounds([29, 29]), true);
-  assert.equal(inBounds([30, 0]), false);
+  assert.equal(inBounds([GRID.cols - 1, GRID.rows - 1]), true);
+  assert.equal(inBounds([GRID.cols, 0]), false);
+  assert.equal(inBounds([0, GRID.rows]), false);
   assert.equal(inBounds([0, -1]), false);
   assert.equal(inBounds([1.5, 2]), false);
 });

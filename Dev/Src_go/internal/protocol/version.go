@@ -3,16 +3,17 @@ package protocol
 // 协议版本与线格式常量。对应 RULES.md R-9、R-8.4。
 const (
 	// ProtocolVersion 协议版本号。字段语义变化时递增，冻结后不得随意改（R-9）。
-	ProtocolVersion = 1
+	// v2：地形按行字符串、intel 与电战 / 空中状态入协议。
+	ProtocolVersion = 2
 
 	// MaxLineBytes 单行 JSON 字节上限。R-8.4 标【待标定】，这里给一个够用的默认值。
 	MaxLineBytes = 1024 * 1024
 )
 
-// 地图网格规模（R-1.1：六角 100m，30×30）。
+// 地图网格规模（R-1.1：六角 100m，150×150）。
 const (
-	GridCols = 30
-	GridRows = 30
+	GridCols = 150
+	GridRows = 150
 	GridHexM = 100
 )
 

@@ -4,12 +4,12 @@
 
 社区自建「AI 算法对抗大赛」的工程仓库：LLM 限时用 Go 研发 bot，bot 与 bot 在确定性营级战术兵棋中对战，赛后用 Glicko-2 出天梯图。
 
-> 当前状态：**M2 模拟核心已跑通**（Go 与 JS 双实现，行为对齐），规则仍是 v0.8 草案。
+> 当前状态：**M3 规则草案机制已落引擎**（Go 与 JS 双实现，行为对齐），规则是 v0.12 草案，裁判链（`judge`）待接。
 > 开发在 `Dev/`；`Battle/` 是正式发布区，只放已冻结的产物。
 
 ## 一句话说明
 
-LLM 限时（建议 90~120 分钟）编写一个 Go 程序作为 bot，通过 stdin/stdout 逐行 JSON 与引擎通信，指挥一个现代营级战斗队在 3km×3km 六角战场上打 **WEGO 同时回合**的战术兵棋；bot 对 bot 交战，而不是让模型亲自下场。
+LLM 限时（建议 90~120 分钟）编写一个 Go 程序作为 bot，通过 stdin/stdout 逐行 JSON 与引擎通信，指挥一个现代营级战斗队在 15km×15km 六角战场上打 **WEGO 同时回合**的战术兵棋；bot 对 bot 交战，而不是让模型亲自下场。
 
 ## 仓库分区
 
@@ -34,7 +34,7 @@ LLM 限时（建议 90~120 分钟）编写一个 Go 程序作为 bot，通过 st
 | 规模 | 营级：3~4 机动连 + 火力支援连 + 营部 |
 | 单位阶层 | 班/车/炮（基层）+ 排/连（可上图；行军/战斗两态） |
 | 最低单位 | 步兵班 6 人（武器编成可选；重创解体为战斗小组） |
-| 地图 | 六角 100m，30×30（3km×3km） |
+| 地图 | 六角 100m，150×150（15km×15km） |
 | 结算 | WEGO 同时回合，bot 对所有单位下单，含命令延迟（C2） |
 | 编制 | 全赛一套 `orbat.json`；预算 + 单类上限 + 强制要素 |
 | 装备 | 真实装备数据（中美俄**均用各自外贸型号**），分级 + 置信度 + 出处 |
@@ -51,18 +51,18 @@ cd Dev/Src_go
 go build ./...
 
 go run ./cmd/arena check                  # 自检：装备目录 + 20 张地图 + 协议往返 + 跑三回合
-go run ./cmd/arena run --turns 36         # 打满 3 阶段
-go test ./...                             # 39 项测试
+go run ./cmd/arena run --turns 60         # 打满 3 阶段（3×20）
+go test ./...                             # 62 项测试
 ```
 
-M2 模拟核心已经跑通：20 张地图 × 3 组对阵全部零失败，同种子可逐字节复现。
+M3 规则草案机制已经跑通：协议 v2、目标指示、电战、无人机、战机池与制空检定、多路径胜负；同种子可逐字节复现。
 `judge` / `orbat` / `rating` / `replay` 仍是桩，详见 [Dev/Src_go/README.md](Dev/Src_go/README.md) 与 [Dev/PLAN.md](Dev/PLAN.md)。
 
 ## 文档入口
 
 | 文档 | 内容 |
 |---|---|
-| [Dev/Docs/RULES.md](Dev/Docs/RULES.md) | 比赛规则（**v0.8 草案**，未冻结） |
+| [Dev/Docs/RULES.md](Dev/Docs/RULES.md) | 比赛规则（**v0.12 草案**，未冻结） |
 | [Dev/Docs/DESIGN.md](Dev/Docs/DESIGN.md) | 总设计：为什么这么定 |
 | [Dev/PLAN.md](Dev/PLAN.md) | M0~M8 里程碑与当前进度 |
 | [Dev/Docs/EQUIPMENT.md](Dev/Docs/EQUIPMENT.md) | 装备体系与外贸口径 |

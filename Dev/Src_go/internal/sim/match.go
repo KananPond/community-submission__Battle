@@ -2,6 +2,7 @@ package sim
 
 import (
 	"fmt"
+	"math"
 	"sort"
 
 	"firefight/internal/protocol"
@@ -12,7 +13,9 @@ import (
 // commander 就是一个对象：Name() + Plan(view) → Orders。
 // 进程内的脚本 bot 与子进程 bot 都适配这一个接口（见 bots 包）。
 //
-// 计分按 R-7.1 / R-7.2：3 个阶段，每阶段结束结算 6 个战争目标 × 阶段权重。
+// 胜负与计分按 RULES v0.11（§7 整体替换）：即时胜利 V1–V5 由引擎在回合末判定；
+// 打满 60 回合后先查妥协胜利 C1–C3，都不成立才按 R-7.4 算总分、按 R-7.6 定等级。
+// 阶段（R-7.1）只是赛程分段——出报告、不重置状态、**不参与计分**。
 
 // Commander 是一个「营长」。
 type Commander interface {
@@ -33,11 +36,17 @@ type MatchInput struct {
 	OnEvent func(Event)
 }
 
+// CountPair 是双方的一对整数。
+type CountPair struct{ Blue, Red int }
+
+// ScorePair 是双方的一对分数。
+type ScorePair struct{ Blue, Red float64 }
+
 // TurnSummary 是一回合的摘要行。
 type TurnSummary struct {
 	Turn       int
-	Units      struct{ Blue, Red int }
-	Objectives struct{ Blue, Red int }
+	Units      CountPair
+	Objectives CountPair
 	Shots      int
 	Hits       int
 	Kills      int
@@ -46,25 +55,53 @@ type TurnSummary struct {
 	Splits     int
 	Routs      int
 	Impacts    int
-	Rejects    int
+	// Rejects 是相位内裁决出的回执条数（reject 事件）。
+	Rejects int
+	// Rejected 是收命令时被入口裁决拒掉的条数。
+	Rejected int
+	// StructureErrors 是整帧结构错误条数（该方这一回合等于没说话）。
+	StructureErrors int
 }
 
-// Goal 是一条达成的战争目标。
-type Goal struct {
-	Side string
-	Name string
+// SideScore 是一方的终局总分（R-7.4）。分项全部返回，报告里要能对账。
+type SideScore struct {
+	Side           string
+	Objective      map[string]int
+	ObjectiveScore float64
+	System         map[string]int
+	SystemScore    float64
+	Preserve       map[string]int
+	PreserveScore  float64
+	Intel          map[string]int
+	IntelScore     float64
+	Penalty        map[string]int
+	PenaltyScore   float64
+	Total          float64
 }
 
-// StageScore 是一个阶段的比分。
-type StageScore struct {
+// Grade 是胜负等级（R-7.6）。
+type Grade struct {
+	Code  string
+	Label string
+}
+
+// Verdict 是终局判定（R-7.2 的顺序）。
+type Verdict struct {
+	Totals  ScorePair
+	Blue    *SideScore
+	Red     *SideScore
+	Winner  string
+	Verdict string
+	Grade   Grade
+}
+
+// StageReport 是阶段报告（R-7.1）：只出态势与当期分数，不参与终局计分。
+type StageReport struct {
 	Stage      int
-	Weight     int
-	Partial    bool
-	Objectives struct{ Blue, Red int }
-	Killed     struct{ Blue, Red float64 }
-	Routs      struct{ Blue, Red int }
-	Goals      []Goal
-	Total      struct{ Blue, Red int }
+	Turns      int
+	Objectives struct{ Blue, Red, Neutral int }
+	Total      ScorePair
+	Remaining  ScorePair
 }
 
 // SnapshotUnit 是逐字节可比的单位快照（R-3.6 复核用）。
@@ -83,9 +120,13 @@ type SnapshotUnit struct {
 type MatchResult struct {
 	Turns     int
 	Finished  bool
-	Stages    []StageScore
-	Totals    struct{ Blue, Red int }
-	Remaining struct{ Blue, Red float64 }
+	Stages    []StageReport
+	Totals    ScorePair
+	Blue      *SideScore
+	Red       *SideScore
+	Verdict   string
+	Grade     Grade
+	Remaining ScorePair
 	Winner    string
 	Log       []TurnSummary
 	Snapshot  []SnapshotUnit
@@ -99,37 +140,20 @@ func RunMatch(in MatchInput) (*MatchResult, error) {
 		maxTurns = Schedule.Stages * Schedule.TurnsPerStage
 	}
 
-	stages := []StageScore{}
+	stages := []StageReport{}
 	stageIndex := 0
-	stageStartKills := struct{ Blue, Red float64 }{}
-	stageRouts := struct{ Blue, Red int }{}
-	totals := struct{ Blue, Red int }{}
 	var log []TurnSummary
 
 	for !e.Finished && e.Resolved < maxTurns {
-		blueView := e.ViewFor(protocol.SideBlue)
-		redView := e.ViewFor(protocol.SideRed)
-
-		blueOrders := safePlan(in.Blue, blueView)
-		redOrders := safePlan(in.Red, redView)
+		blueOrders := safePlan(in.Blue, e.ViewFor(protocol.SideBlue))
+		redOrders := safePlan(in.Red, e.ViewFor(protocol.SideRed))
 
 		subB := e.SubmitOrders(protocol.SideBlue, blueOrders)
 		subR := e.SubmitOrders(protocol.SideRed, redOrders)
 
 		res := e.ResolveTurn()
-		for _, ev := range res.Events {
-			if ev["type"] == "rout" {
-				if id, ok := ev["unit"].(string); ok {
-					if u, ok := e.ByID[id]; ok {
-						if u.Side == protocol.SideBlue {
-							stageRouts.Red++ // 红方致蓝方溃散
-						} else {
-							stageRouts.Blue++
-						}
-					}
-				}
-			}
-			if in.OnEvent != nil {
+		if in.OnEvent != nil {
+			for _, ev := range res.Events {
 				in.OnEvent(ev)
 			}
 		}
@@ -140,62 +164,31 @@ func RunMatch(in MatchInput) (*MatchResult, error) {
 			in.OnTurn(line)
 		}
 
-		// 阶段结算
+		// 阶段报告（R-7.1）：只出态势与当期分数，不参与终局计分
 		stageEnd := (stageIndex + 1) * Schedule.TurnsPerStage
 		if e.Resolved == stageEnd && stageIndex < Schedule.Stages {
-			score := ScoreStage(e, stageIndex, stageStartKills, stageRouts, false)
-			stages = append(stages, score)
-			totals.Blue += score.Total.Blue
-			totals.Red += score.Total.Red
-			stageStartKills.Blue = e.DefeatedEq[protocol.SideBlue]
-			stageStartKills.Red = e.DefeatedEq[protocol.SideRed]
-			stageRouts.Blue = 0
-			stageRouts.Red = 0
+			stages = append(stages, stageReport(e, stageIndex+1))
 			stageIndex++
 		}
 	}
 
-	// 没打满 3 阶段就结束（提前判胜）：补一个即时结算，比分照记。
-	// 恰在阶段边界结束时该阶段已结算（stageIndex 已自增），不再重复补分（R-7.2）。
-	if len(stages) == 0 || (e.Finished && stageIndex < Schedule.Stages &&
-		e.Resolved > stageIndex*Schedule.TurnsPerStage) {
-		score := ScoreStage(e, stageIndex, stageStartKills, stageRouts, e.Finished)
-		stages = append(stages, score)
-		totals.Blue += score.Total.Blue
-		totals.Red += score.Total.Red
-	}
-
-	var remaining struct{ Blue, Red float64 }
-	remaining.Blue = remainingStrength(e, protocol.SideBlue)
-	remaining.Red = remainingStrength(e, protocol.SideRed)
-
-	winner := e.Winner
-	if winner == "" {
-		switch {
-		case totals.Blue != totals.Red:
-			if totals.Blue > totals.Red {
-				winner = protocol.SideBlue
-			} else {
-				winner = protocol.SideRed
-			}
-		case remaining.Blue != remaining.Red:
-			if remaining.Blue > remaining.Red {
-				winner = protocol.SideBlue
-			} else {
-				winner = protocol.SideRed
-			}
-		default:
-			winner = "draw"
-		}
+	verdict := Adjudicate(e)
+	remaining := ScorePair{
+		Blue: remainingStrength(e, protocol.SideBlue),
+		Red:  remainingStrength(e, protocol.SideRed),
 	}
 
 	return &MatchResult{
 		Turns:     e.Resolved,
 		Finished:  e.Finished,
 		Stages:    stages,
-		Totals:    totals,
+		Totals:    verdict.Totals,
+		Blue:      verdict.Blue,
+		Red:       verdict.Red,
+		Verdict:   verdict.Verdict,
+		Grade:     verdict.Grade,
 		Remaining: remaining,
-		Winner:    winner,
+		Winner:    verdict.Winner,
 		Log:       log,
 		Snapshot:  Snapshot(e),
 	}, nil
@@ -235,6 +228,8 @@ func summarize(e *Engine, turn int, events []Event, subB, subR SubmitResult) Tur
 			s.CQB++
 		case "impact":
 			s.Impacts++
+		case "reject":
+			s.Rejects++
 		case "casualty":
 			if n, ok := ev["n"].(int); ok {
 				s.Casualties += n
@@ -253,103 +248,334 @@ func summarize(e *Engine, turn int, events []Event, subB, subR SubmitResult) Tur
 	}
 	for _, o := range e.Objectives {
 		switch o.Owner {
-		case protocol.SideBlue:
+		case protocol.OwnerBlue:
 			s.Objectives.Blue++
-		case protocol.SideRed:
+		case protocol.OwnerRed:
 			s.Objectives.Red++
 		}
 	}
-	s.Rejects = len(subB.Rejected) + len(subR.Rejected)
+	s.Rejected = len(subB.Rejected) + len(subR.Rejected)
+	s.StructureErrors = len(subB.Errors) + len(subR.Errors)
 	return s
 }
 
-// ScoreStage 做阶段结算（R-7.2）。6 个战争目标，每个达成 = 1 分 × 阶段权重。
-func ScoreStage(e *Engine, stageIndex int, killsBefore struct{ Blue, Red float64 }, routs struct{ Blue, Red int }, partial bool) StageScore {
-	weight := Schedule.StageWeight[len(Schedule.StageWeight)-1]
-	if stageIndex < len(Schedule.StageWeight) {
-		weight = Schedule.StageWeight[stageIndex]
-	}
+// ---------------------------------------------------------------------------
+// 计分（R-7.4）与判定（R-7.2 / R-7.3 / R-7.5 / R-7.6）
+// ---------------------------------------------------------------------------
 
-	obj := struct{ Blue, Red int }{}
+// ScoreSide 是一方的终局总分（R-7.4）。
+func ScoreSide(e *Engine, side string) *SideScore {
+	foe := other(side)
+
+	// 控点：取终局那一刻的控制状态，按 kind 计（四类都预置 0，报告里好对账）
+	objective := map[string]int{
+		protocol.ObjectiveCore:   0,
+		protocol.ObjectiveEdge:   0,
+		protocol.ObjectiveHub:    0,
+		protocol.ObjectiveHeight: 0,
+	}
 	for _, o := range e.Objectives {
-		switch o.Owner {
-		case protocol.SideBlue:
-			obj.Blue++
-		case protocol.SideRed:
-			obj.Red++
+		if o.Owner != side {
+			continue
+		}
+		if _, ok := Scoring.Objective[o.Kind]; !ok {
+			continue
+		}
+		objective[o.Kind]++
+	}
+	objectiveScore := 0.0
+	for k, n := range objective {
+		objectiveScore += float64(n) * Scoring.Objective[k]
+	}
+
+	// 体系分：摧毁按**被消灭的实体**计数，每个只计一次
+	destroyedByRole := func(role string) int {
+		n := 0
+		for _, u := range e.Units {
+			if u.Side == foe && u.Destroyed && u.Role == role {
+				n++
+			}
+		}
+		return n
+	}
+	radars := 0
+	for _, r := range e.Radars {
+		if r.Side == foe && r.Status == protocol.RadarDestroyed {
+			radars++
 		}
 	}
-
-	killed := struct{ Blue, Red float64 }{
-		Blue: e.DefeatedEq[protocol.SideBlue] - killsBefore.Blue,
-		Red:  e.DefeatedEq[protocol.SideRed] - killsBefore.Red,
+	system := map[string]int{
+		"radar":        radars,
+		"jammer":       destroyedByRole(protocol.EWRoleJammer),
+		"detector":     destroyedByRole(protocol.EWRoleDetector),
+		"operator":     destroyedByRole(protocol.EWRoleUAVOperator),
+		"enemyFighter": e.Stats.EnemyFightersShotDown[side],
+	}
+	systemScore := 0.0
+	for k, n := range system {
+		systemScore += float64(n) * Scoring.System[k]
 	}
 
-	var goals []Goal
-	award := func(side, name string) { goals = append(goals, Goal{Side: side, Name: name}) }
-
-	// 占领 1/2/3
-	if obj.Blue >= Scoring.ObjectiveMajority {
-		award(protocol.SideBlue, "占领 1：控制过半")
+	// 资源保存分
+	stock := 0
+	for _, n := range e.UavStock[side] {
+		stock += n
 	}
-	if obj.Red >= Scoring.ObjectiveMajority {
-		award(protocol.SideRed, "占领 1：控制过半")
-	}
-	if obj.Blue > obj.Red {
-		award(protocol.SideBlue, "占领 2：控制领先")
-	}
-	if obj.Red > obj.Blue {
-		award(protocol.SideRed, "占领 2：控制领先")
-	}
-	if len(e.Objectives) > 0 && obj.Blue == len(e.Objectives) {
-		award(protocol.SideBlue, "占领 3：全部控制")
-	}
-	if len(e.Objectives) > 0 && obj.Red == len(e.Objectives) {
-		award(protocol.SideRed, "占领 3：全部控制")
-	}
-
-	// 歼敌 1/2/3（按当量）
-	if killed.Blue >= Scoring.KillEqThreshold {
-		award(protocol.SideBlue, "歼敌 1：毁伤达标")
-	}
-	if killed.Red >= Scoring.KillEqThreshold {
-		award(protocol.SideRed, "歼敌 1：毁伤达标")
-	}
-	if killed.Blue-killed.Red >= Scoring.KillLeadThreshold {
-		award(protocol.SideBlue, "歼敌 2：毁伤领先")
-	}
-	if killed.Red-killed.Blue >= Scoring.KillLeadThreshold {
-		award(protocol.SideRed, "歼敌 2：毁伤领先")
-	}
-	if routs.Blue >= Scoring.RoutThreshold {
-		award(protocol.SideBlue, "歼敌 3：致溃散达标")
-	}
-	if routs.Red >= Scoring.RoutThreshold {
-		award(protocol.SideRed, "歼敌 3：致溃散达标")
-	}
-
-	var total struct{ Blue, Red int }
-	for _, g := range goals {
-		if g.Side == protocol.SideBlue {
-			total.Blue += weight
-		} else {
-			total.Red += weight
+	batteries := 0
+	for _, u := range e.Units {
+		if !u.Destroyed && u.Side == side && HasIndirectCapability(u) {
+			batteries++
 		}
 	}
+	preserve := map[string]int{
+		"fighter":  airCount(e.Air[side]),
+		"battery":  batteries,
+		"uavPair":  stock / 2,
+	}
+	preserveScore := 0.0
+	for k, n := range preserve {
+		preserveScore += float64(n) * Scoring.Preserve[k]
+	}
 
-	return StageScore{
-		Stage:      stageIndex + 1,
-		Weight:     weight,
-		Partial:    partial,
-		Objectives: obj,
-		Killed:     struct{ Blue, Red float64 }{round2(killed.Blue), round2(killed.Red)},
-		Routs:      routs,
-		Goals:      goals,
-		Total:      total,
+	// 情报分
+	intel := map[string]int{
+		"surveillance":    e.Stats.SurveillanceAwards[side],
+		"designatedStrike": e.Stats.DesignatedStrikes[side],
+	}
+	intelScore := 0.0
+	for k, n := range intel {
+		intelScore += float64(n) * Scoring.Intel[k]
+	}
+
+	// 减分：按单位计，不按 eq 当量
+	losses := e.Stats.Losses[side]
+	penalty := map[string]int{
+		"infantry": losses.Infantry,
+		"armor":    losses.Armor,
+		"fighter":  losses.Fighter,
+		"battery":  losses.Battery,
+	}
+	penaltyScore := 0.0
+	for k, n := range penalty {
+		penaltyScore += float64(n) * Scoring.Penalty[k]
+	}
+
+	return &SideScore{
+		Side:           side,
+		Objective:      objective,
+		ObjectiveScore: objectiveScore,
+		System:         system,
+		SystemScore:    systemScore,
+		Preserve:       preserve,
+		PreserveScore:  preserveScore,
+		Intel:          intel,
+		IntelScore:     intelScore,
+		Penalty:        penalty,
+		PenaltyScore:   penaltyScore,
+		Total:          objectiveScore + systemScore + preserveScore + intelScore + penaltyScore,
 	}
 }
 
-// remainingStrength 计算剩余战力 = 单位点数 × 凝聚力系数（R-7.4）。
+// CheckC1 威慑：敌方雷达全部被毁，**或**敌方炮兵算子损失 ≥ 2/3。
+func CheckC1(e *Engine, side string) bool {
+	foe := other(side)
+	foeRadars := 0
+	gone := 0
+	for _, r := range e.Radars {
+		if r.Side != foe {
+			continue
+		}
+		foeRadars++
+		if r.Status == protocol.RadarDestroyed {
+			gone++
+		}
+	}
+	radarsGone := foeRadars > 0 && gone == foeRadars
+
+	init := e.Stats.Initial[foe].Artillery
+	alive := 0
+	for _, u := range e.Units {
+		if !u.Destroyed && u.Side == foe && HasIndirectCapability(u) {
+			alive++
+		}
+	}
+	ratio := 0.0
+	if init > 0 {
+		ratio = float64(init-alive) / float64(init)
+	}
+	return radarsGone || ratio >= Scoring.Compromise.C1ArtyLossRatio
+}
+
+// CheckC2 力竭：敌方战机池、无人机库存、炮组**全部**低于初始值的 1/3。
+func CheckC2(e *Engine, side string) bool {
+	foe := other(side)
+	init := e.Stats.Initial[foe]
+	ratio := Scoring.Compromise.C2Ratio
+
+	stock := 0
+	for _, n := range e.UavStock[foe] {
+		stock += n
+	}
+	batteries := 0
+	for _, u := range e.Units {
+		if !u.Destroyed && u.Side == foe && HasIndirectCapability(u) {
+			batteries++
+		}
+	}
+
+	below := func(now, start int) bool {
+		return start > 0 && float64(now) < float64(start)*ratio
+	}
+	return below(airCount(e.Air[foe]), init.Fighters) &&
+		below(stock, init.UavStock) &&
+		below(batteries, init.Artillery)
+}
+
+// GradeOf 是 R-7.6 胜负等级：分差 = 己方 − 敌方。
+func GradeOf(diff float64) Grade {
+	g := Scoring.Grade
+	switch {
+	case diff >= g.Decisive:
+		return Grade{Code: "decisive", Label: "完胜"}
+	case diff >= g.Tactical:
+		return Grade{Code: "tactical", Label: "战术胜利"}
+	case diff >= g.Marginal:
+		return Grade{Code: "marginal", Label: "惨胜"}
+	case diff >= -g.DrawAbs:
+		return Grade{Code: "draw", Label: "平局"}
+	}
+	return Grade{Code: "defeat", Label: "失败"}
+}
+
+// verdictLabel 是非计分胜利的判定名（R-7.3 / R-7.5）。
+//
+// V1–V5 与 C1 / C2 都是「成立即结束，不再算总分」，所以不能套 R-7.6 的分差等级——
+// 套了就会出现「判定 C1 · 胜者 red（平局）」这种自相矛盾的结果。
+var verdictLabel = map[string]string{
+	"V1": "体系瘫痪",
+	"V2": "斩首",
+	"V3": "制空碾压",
+	"V4": "城镇夺控",
+	"V5": "全歼",
+	"C1": "战术威慑胜利",
+	"C2": "消耗胜利",
+}
+
+// Adjudicate 是终局判定（R-7.2 的顺序）。
+func Adjudicate(e *Engine) Verdict {
+	blue := ScoreSide(e, protocol.SideBlue)
+	red := ScoreSide(e, protocol.SideRed)
+	v := Verdict{
+		Totals: ScorePair{Blue: blue.Total, Red: red.Total},
+		Blue:   blue,
+		Red:    red,
+	}
+	byScore := func() string {
+		switch {
+		case v.Totals.Blue == v.Totals.Red:
+			return "draw"
+		case v.Totals.Blue > v.Totals.Red:
+			return protocol.SideBlue
+		}
+		return protocol.SideRed
+	}
+	labelOf := func(code string) Grade {
+		if l, ok := verdictLabel[code]; ok {
+			return Grade{Code: code, Label: l}
+		}
+		return Grade{Code: code, Label: code}
+	}
+	diffOf := func(winner string) float64 {
+		if winner == "draw" {
+			return 0
+		}
+		if winner == protocol.SideBlue {
+			return v.Totals.Blue - v.Totals.Red
+		}
+		return v.Totals.Red - v.Totals.Blue
+	}
+
+	// ① 即时触发胜利（引擎在回合末已判）
+	if e.Finished && e.Verdict != "" {
+		v.Winner = e.Winner
+		v.Verdict = e.Verdict
+		if e.Verdict == "draw" {
+			v.Winner = "draw"
+			v.Grade = GradeOf(0)
+			return v
+		}
+		v.Grade = labelOf(e.Verdict)
+		return v
+	}
+
+	// ② 妥协胜利 C1 / C2
+	c1 := map[string]bool{protocol.SideBlue: CheckC1(e, protocol.SideBlue), protocol.SideRed: CheckC1(e, protocol.SideRed)}
+	c2 := map[string]bool{protocol.SideBlue: CheckC2(e, protocol.SideBlue), protocol.SideRed: CheckC2(e, protocol.SideRed)}
+	claim := func(side string) bool { return c1[side] || c2[side] }
+	if claim(protocol.SideBlue) && claim(protocol.SideRed) {
+		// 双方同时满足时按总分定胜负（R-7.5）——只有这一支要算等级
+		v.Winner = byScore()
+		v.Verdict = "C1"
+		v.Grade = GradeOf(diffOf(v.Winner))
+		return v
+	}
+	if claim(protocol.SideBlue) || claim(protocol.SideRed) {
+		winner := protocol.SideBlue
+		if !claim(protocol.SideBlue) {
+			winner = protocol.SideRed
+		}
+		code := "C1"
+		if !c1[winner] {
+			code = "C2"
+		}
+		v.Winner = winner
+		v.Verdict = code
+		v.Grade = labelOf(code)
+		return v
+	}
+
+	// ③ C3 僵持：控点分差 < 10 → 平局
+	if math.Abs(blue.ObjectiveScore-red.ObjectiveScore) < Scoring.Compromise.C3ObjectiveDiff {
+		v.Winner = "draw"
+		v.Verdict = "C3"
+		v.Grade = GradeOf(0)
+		return v
+	}
+
+	// ④ 总分定胜负
+	v.Winner = byScore()
+	v.Verdict = "score"
+	v.Grade = GradeOf(diffOf(v.Winner))
+	return v
+}
+
+// stageReport 出阶段报告（R-7.1）。
+func stageReport(e *Engine, stage int) StageReport {
+	blue := ScoreSide(e, protocol.SideBlue)
+	red := ScoreSide(e, protocol.SideRed)
+	out := StageReport{
+		Stage: stage,
+		Turns: e.Resolved,
+		Total: ScorePair{Blue: blue.Total, Red: red.Total},
+		Remaining: ScorePair{
+			Blue: remainingStrength(e, protocol.SideBlue),
+			Red:  remainingStrength(e, protocol.SideRed),
+		},
+	}
+	for _, o := range e.Objectives {
+		switch o.Owner {
+		case protocol.OwnerBlue:
+			out.Objectives.Blue++
+		case protocol.OwnerRed:
+			out.Objectives.Red++
+		default:
+			out.Objectives.Neutral++
+		}
+	}
+	return out
+}
+
+// remainingStrength 剩余战力 = 单位点数 × 凝聚力系数（仅用于展示，不参与 R-7.4 计分）。
 func remainingStrength(e *Engine, side string) float64 {
 	var s float64
 	for _, u := range e.Units {

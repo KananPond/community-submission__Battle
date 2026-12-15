@@ -66,6 +66,8 @@ const amphibiousWaterCost = 3
 type MapObjective struct {
 	ID  string
 	Pos protocol.Pos
+	// Kind 是四类口径之一（core / edge / hub / height）。地图 json 缺了就自动分类。
+	Kind string
 }
 
 // Map 是一张解析好的战场。
@@ -86,6 +88,8 @@ type Map struct {
 	Density [][]int
 	// Elev 是 [row][col] 的高程（米）。
 	Elev [][]float64
+	// Roads 是道路叠加层（[row][col]，1 = 有道路）；地图没给就是 nil。
+	Roads [][]int
 
 	Objectives []MapObjective
 	Warnings   []string
@@ -93,16 +97,17 @@ type Map struct {
 
 // rawMap 是地图 json 的反序列化目标。
 type rawMap struct {
-	ID              string         `json:"id"`
-	Name            string         `json:"name"`
-	Tier            string         `json:"tier"`
-	Region          string         `json:"region"`
-	Theme           string         `json:"theme"`
-	Grid            rawGrid        `json:"grid"`
-	Terrain         [][]string     `json:"terrain"`
-	BuildingDensity [][]int        `json:"building_density"`
-	ElevationM      [][]float64    `json:"elevation_m"`
-	Objectives      []rawObjective `json:"objectives"`
+	ID              string          `json:"id"`
+	Name            string          `json:"name"`
+	Tier            string          `json:"tier"`
+	Region          string          `json:"region"`
+	Theme           string          `json:"theme"`
+	Grid            rawGrid         `json:"grid"`
+	Terrain         [][]string      `json:"terrain"`
+	BuildingDensity [][]int         `json:"building_density"`
+	ElevationM      [][]float64     `json:"elevation_m"`
+	Roads           json.RawMessage `json:"roads"`
+	Objectives      []rawObjective  `json:"objectives"`
 }
 
 type rawGrid struct {
@@ -112,9 +117,10 @@ type rawGrid struct {
 }
 
 type rawObjective struct {
-	ID  string  `json:"id"`
-	Hex *[2]int `json:"hex"`
-	Pos *[2]int `json:"pos"`
+	ID   string  `json:"id"`
+	Hex  *[2]int `json:"hex"`
+	Pos  *[2]int `json:"pos"`
+	Kind string  `json:"kind"`
 }
 
 // DefaultMapsDir 定位地图目录。
@@ -184,10 +190,13 @@ func ParseMap(buf []byte) (*Map, error) {
 		Terrain: raw.Terrain,
 		Density: raw.BuildingDensity,
 		Elev:    raw.ElevationM,
+		Roads:   parseRoads(raw.Roads),
 	}
 	if m.Name == "" {
 		m.Name = raw.ID
 	}
+	// 原始 json 留一份：想定的 `config` 覆盖项要从这里读。
+	_ = json.Unmarshal(buf, &m.Raw)
 
 	// 未知地形代码一律按开阔地处理，但在 Warnings 里留痕，不静默吞掉。
 	for r := 0; r < g.Rows; r++ {
@@ -209,10 +218,158 @@ func ParseMap(buf []byte) (*Map, error) {
 		if h == nil {
 			continue
 		}
-		m.Objectives = append(m.Objectives, MapObjective{ID: o.ID, Pos: protocol.Pos{(*h)[0], (*h)[1]}})
+		m.Objectives = append(m.Objectives, MapObjective{
+			ID:   o.ID,
+			Pos:  protocol.Pos{(*h)[0], (*h)[1]},
+			Kind: o.Kind,
+		})
 	}
+	classifyObjectives(m)
 
 	return m, nil
+}
+
+// parseRoads 解析道路叠加层。地图可以给 `[[0,1,...], ...]`，也可以直接给行字符串。
+func parseRoads(raw json.RawMessage) [][]int {
+	if len(raw) == 0 {
+		return nil
+	}
+	var grid [][]int
+	if err := json.Unmarshal(raw, &grid); err == nil {
+		return grid
+	}
+	var lines []string
+	if err := json.Unmarshal(raw, &lines); err != nil {
+		return nil
+	}
+	out := make([][]int, 0, len(lines))
+	for _, line := range lines {
+		row := make([]int, 0, len(line))
+		for _, ch := range line {
+			if ch == '0' {
+				row = append(row, 0)
+			} else {
+				row = append(row, 1)
+			}
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// classifyObjectives 给缺 `kind` 的目标点补四类口径（R-1.3）。
+//
+// 地图 json 里带 kind 就直接用；缺了才按规则口径自动分类。
+// 「建筑密度 ≥26%」「该格有道路且 3 格内有桥梁」「2 格内道路格 ≥4」在现有地图数据里
+// 没有可直接读的字段——这里用 building_density 分档（0~3）与高程归一做代理。
+func classifyObjectives(m *Map) {
+	if len(m.Objectives) == 0 {
+		return
+	}
+	all := true
+	for _, o := range m.Objectives {
+		if o.Kind == "" {
+			all = false
+			break
+		}
+	}
+	if all {
+		return
+	}
+
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, row := range m.Elev {
+		for _, v := range row {
+			if v < lo {
+				lo = v
+			}
+			if v > hi {
+				hi = v
+			}
+		}
+	}
+	span := 0.0
+	if hi > lo {
+		span = hi - lo
+	}
+	elevNorm := func(p protocol.Pos) float64 {
+		if span == 0 {
+			return 0
+		}
+		return (m.Elevation(p) - lo) / span
+	}
+	dens := func(p protocol.Pos) float64 { return float64(m.BuildingDensity(p)) / 3 }
+	score := func(o MapObjective) float64 { return dens(o.Pos)*6 + elevNorm(o.Pos)*10 }
+
+	ranked := append([]MapObjective(nil), m.Objectives...)
+	sort.SliceStable(ranked, func(i, j int) bool {
+		si, sj := score(ranked[i]), score(ranked[j])
+		if si != sj {
+			return si > sj
+		}
+		return ranked[i].ID < ranked[j].ID
+	})
+
+	// core：建筑密度最高者，恰好 1 个
+	core := ranked[0]
+	for _, o := range ranked {
+		if dens(o.Pos) > dens(core.Pos) ||
+			(dens(o.Pos) == dens(core.Pos) && score(o) > score(core)) ||
+			(dens(o.Pos) == dens(core.Pos) && score(o) == score(core) && o.ID < core.ID) {
+			core = o
+		}
+	}
+	setKind(m, core.ID, protocol.ObjectiveCore)
+
+	// height：高程归一 ≥ 0.7；其余先按 edge，再补齐四类各至少 1 个
+	for _, o := range ranked {
+		if kindOf(m, o.ID) != "" {
+			continue
+		}
+		if elevNorm(o.Pos) >= 0.7 {
+			setKind(m, o.ID, protocol.ObjectiveHeight)
+		} else {
+			setKind(m, o.ID, protocol.ObjectiveEdge)
+		}
+	}
+	for _, kind := range []string{protocol.ObjectiveHub, protocol.ObjectiveHeight, protocol.ObjectiveEdge} {
+		if hasKind(m, kind) {
+			continue
+		}
+		for _, o := range ranked {
+			if kindOf(m, o.ID) == protocol.ObjectiveEdge {
+				setKind(m, o.ID, kind)
+				break
+			}
+		}
+	}
+}
+
+func kindOf(m *Map, id string) string {
+	for _, o := range m.Objectives {
+		if o.ID == id {
+			return o.Kind
+		}
+	}
+	return ""
+}
+
+func setKind(m *Map, id, kind string) {
+	for i := range m.Objectives {
+		if m.Objectives[i].ID == id {
+			m.Objectives[i].Kind = kind
+			return
+		}
+	}
+}
+
+func hasKind(m *Map, kind string) bool {
+	for _, o := range m.Objectives {
+		if o.Kind == kind {
+			return true
+		}
+	}
+	return false
 }
 
 // ListMaps 读 index.json 列出全部地图（不逐张打开）。

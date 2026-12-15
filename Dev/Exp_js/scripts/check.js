@@ -53,7 +53,7 @@ try {
 console.log('5. 负例');
 const negCases = [
   ['单位 id 重复', { ...state, units: [...state.units, { ...state.units[0] }] }, (s) => validateState(s)],
-  ['pos 越界', { ...state, units: [{ ...state.units[0], pos: [99, 99] }] }, (s) => validateState(s)],
+  ['pos 越界', { ...state, units: [{ ...state.units[0], pos: [150, 150] }] }, (s) => validateState(s)],
   ['last_known 但 stale=false', { ...state, visible_enemies: [{ ...state.visible_enemies[1], stale: false }] }, (s) => validateState(s)],
   ['team 人数超限', { ...state, units: [{ ...state.units[1], strength: 5 }] }, (s) => validateState(s)],
 ];
@@ -69,7 +69,12 @@ const negOrders = [
   ['打不可见目标', { orders: [{ unit: 'b-201', type: 'fire', target: 'r-999' }] }, (o) => validateOrders(o, { state })],
   ['非补给源下达 supply', { orders: [{ unit: 'b-201', type: 'supply', targets: ['b-101'] }] }, (o) => validateOrders(o, { state })],
   ['补给目标不相邻', { orders: [{ unit: 'b-901', type: 'supply', targets: ['b-801'] }] }, (o) => validateOrders(o, { state })],
-  ['间瞄缺 rounds', { orders: [{ unit: 'b-801', type: 'indirect_fire', target_pos: [16, 10] }] }, (o) => validateOrders(o, { state })],
+  ['间瞄缺 rounds', { orders: [{ unit: 'b-801', type: 'indirect_fire', indication: { level: 'L1', intel_id: 'i-1' } }] }, (o) => validateOrders(o, { state })],
+  ['间瞄仍带 target_pos', { orders: [{ unit: 'b-801', type: 'indirect_fire', target_pos: [16, 10], rounds: 6 }] }, (o) => validateOrders(o, { state })],
+  ['远程打击缺 indication', { orders: [{ unit: 'b-801', type: 'indirect_fire', rounds: 6 }] }, (o) => validateOrders(o, { state })],
+  ['空袭缺 indication', { orders: [{ unit: 'b-hq', type: 'air_strike' }] }, (o) => validateOrders(o, { state })],
+  ['guide 缺 target', { orders: [{ unit: 'b-103', type: 'guide' }] }, (o) => validateOrders(o, { state })],
+  ['同一单位两个主行动', { orders: [{ unit: 'b-101', type: 'move', path: [[12, 8], [12, 9]] }, { unit: 'b-101', type: 'fire', target: 'r-204' }] }, (o) => validateOrders(o, { state })],
 ];
 for (const [name, payload, fn] of negOrders) {
   const r = fn(payload);

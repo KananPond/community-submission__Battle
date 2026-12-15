@@ -38,11 +38,14 @@ type Unit struct {
 	// 以下是从 catalog 摊平的参数，免得算子到处 nil 判断。
 	Class      string
 	Country    string
+	Role       string
 	Sensor     string
 	SpeedKmh   int
 	Amphibious bool
 	Armor      *data.Armor
 	Special    []string
+	// Controls 是操作组能放飞的无人机型号 id（role: uav_operator 才有）。
+	Controls string
 
 	// 运行时状态
 	MP            float64
@@ -59,8 +62,44 @@ type Unit struct {
 	RoutTurns    int
 	CohesionTurn int
 
+	// —— M3（R-2.9 / R-3.4 / R-4.5）——
+
+	// EW 是电战开关状态（仅干扰组 / 探测组有）。状态跨回合保持（R-2.9）。
+	EW *EWState
+	// EWToggledThisTurn / EWQueuedThisTurn：入口占位，防同帧两条切换命令
+	EWToggledThisTurn bool
+	EWQueuedThisTurn  bool
+	EWOnSinceTurn     int
+	// LastEmitTurn 是上一次「发射 / 开机」的回合，表 1 的弱信号判定要用
+	LastEmitTurn int
+	// LastAimKey 是同一炮组上一次射击的瞄准点，表 2 的「已校射」判定要用
+	LastAimKey string
+
+	// IsUav 无人机专有
+	IsUav         bool
+	EnduranceLeft *int
+	Operator      string
+	// 操作组专有
+	LaunchedThisTurn     bool
+	LaunchQueuedThisTurn bool
+	Refit                int
+	LaunchCount          int
+	// Jammed / JamSeenTurn：本回合是否被干扰裁决过 / 上次被干扰的回合
+	// JamPrevTurn 是「本回合开始前」的 JamSeenTurn，供移动相位的被迫外移判定使用（R-2.9）
+	Jammed      bool
+	JamSeenTurn int
+	JamPrevTurn int
+	// AdActive 本回合是否担任对空值班
+	AdActive bool
+
 	// K 是混编战备乘数（R-6.3），只作用于软因素。
 	K float64
+}
+
+// EWState 是电战单位的开机状态。
+type EWState struct {
+	Role string
+	On   bool
 }
 
 // Weapon 是解析后的武器实例（带件数）。
@@ -105,11 +144,13 @@ func NewUnitFromPlatform(id, side, kind string, p *data.Platform, co string, wea
 		Ammo:       copyAmmo(p.AmmoBase),
 		Class:      p.Class,
 		Country:    p.Country,
+		Role:       p.Role,
 		Sensor:     p.Sensor,
 		SpeedKmh:   p.Mobility.SpeedKmh,
 		Amphibious: p.Mobility.Amphibious,
 		Armor:      p.ArmorMM,
 		Special:    append([]string(nil), p.Special...),
+		Controls:   p.Controls,
 		Posture:    "combat",
 	}
 	if p.Supply != nil {
@@ -131,6 +172,7 @@ func NewUnitFromSquad(id, side, kind string, s *data.Squad, co string, weapons [
 		Strength: s.Strength,
 		Class:    s.Class,
 		Country:  s.Country,
+		Role:     s.Role,
 		Sensor:   s.Sensor,
 		Posture:  "combat",
 	}
@@ -171,6 +213,15 @@ func (u *Unit) hydrate() {
 			u.SupplyMaxTargets = protocol.MaxSupplyTargets
 		}
 	}
+	if u.EW == nil && (u.Role == protocol.EWRoleJammer || u.Role == protocol.EWRoleDetector) {
+		u.EW = &EWState{Role: u.Role, On: false}
+	}
+	if u.JamSeenTurn == 0 {
+		u.JamSeenTurn = -1
+	}
+	if u.JamPrevTurn == 0 {
+		u.JamPrevTurn = -1
+	}
 	u.MoveQueue = []protocol.Pos{}
 	u.InNet = true
 	u.K = 1
@@ -186,6 +237,14 @@ func (u *Unit) clone() *Unit {
 	c.Weapons = append([]Weapon(nil), u.Weapons...)
 	c.Special = append([]string(nil), u.Special...)
 	c.MoveQueue = append([]protocol.Pos(nil), u.MoveQueue...)
+	if u.EW != nil {
+		ew := *u.EW
+		c.EW = &ew
+	}
+	if u.EnduranceLeft != nil {
+		v := *u.EnduranceLeft
+		c.EnduranceLeft = &v
+	}
 	return &c
 }
 
