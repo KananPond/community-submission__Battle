@@ -1,4 +1,6 @@
 .workbuddy/
+.codebuddy/
+参考裁判台/
 tools/.cache/
 __pycache__/
 *.pyc
