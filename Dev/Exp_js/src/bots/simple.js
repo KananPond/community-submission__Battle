@@ -473,7 +473,7 @@ function guessThreatBearing(pos, enemies) {
  * 地形缓存：v2 首帧给 `rows` / `road_rows` 整行字符串，其后只给 `changed_rows`（R-9.1）。
  * 道路叠加层这里用不上，只吃地形层。整帧重发时距离场要一起作废。
  */
-function cacheTerrain(nav, view) {
+export function cacheTerrain(nav, view) {
   const t = view.terrain;
   if (!t) return;
   if (Array.isArray(t.rows)) {
@@ -505,12 +505,12 @@ function stepCost(nav, pos, foot = false) {
   return foot ? row.foot : row.vehicle;
 }
 
-function passable(nav, pos, foot = false) {
+export function passable(nav, pos, foot = false) {
   return Number.isFinite(stepCost(nav, pos, foot));
 }
 
 /** 树林 / 建筑群挡视线（R-1.2）。只看中间格，起终点本身不算。 */
-function roughLos(nav, from, to) {
+export function roughLos(nav, from, to) {
   const a = offsetToCube(from);
   const b = offsetToCube(to);
   const n = Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
@@ -638,7 +638,7 @@ function fieldFor(nav, goal, foot) {
 }
 
 /** 沿代价场下坡走出一条连续路径（bot 自己算，不依赖引擎的寻路）。 */
-function pathTo(nav, from, to, maxLen, foot = false) {
+export function pathTo(nav, from, to, maxLen, foot = false) {
   const field = fieldFor(nav, to, foot);
   if (!field.has(`${from[0]},${from[1]}`)) {
     // 起点到不了目标（被水 / 建筑群围死）：退回一步朝目标的贪心走法
@@ -701,7 +701,7 @@ function adjacent(a, b) {
  * 就取 6 邻格里第一个可走的。R-1.3 的判定区是本格 + 邻格，停在邻格同样算占领。
  * 整个区域都进不去就返回 null——宁可不派，也别让它一路贪心卡在半路。
  */
-function stagingPos(nav, objPos, foot) {
+export function stagingPos(nav, objPos, foot) {
   if (passable(nav, objPos, foot)) return objPos;
   const ring = neighbors(objPos)
     .filter((p) => passable(nav, p, foot))

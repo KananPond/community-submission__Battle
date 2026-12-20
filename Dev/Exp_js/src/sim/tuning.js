@@ -494,3 +494,28 @@ export const SCORING = {
  * 混编乘数 K（R-6.3）。规则给了公式与 m/β/K_floor，照抄。
  */
 export const MIXED = { m: 0.08, beta: 2, floor: 0.6 };
+
+/**
+ * 编制约束（R-6.2）。单位总数 100 是规则硬上限；预算 / 单类上限 / 最低步兵比例
+ * 规则书都标了【待标定】，下面是暂定值（TBD），调平衡只动这里。
+ *
+ * `classCaps[class].costUsd` 按该类全部条目计（含 `uav_stock` 里的无人机平台造价，
+ * 其条目计入 class=recon 的造价，但不计入数量——无人机平台不占 100 单位上限）。
+ * 单型号上限直接取目录条目的 `available`（R-6.2「同一型号可用量有限」）。
+ */
+export const ORBAT = Object.freeze({
+  /** 基层单位总数上限（营部、连部、补给车、电战组、操作组都算；无人机平台库存不算）。RULES */
+  maxUnits: 100,
+  /** 总预算上限（USD）。TBD——取 1.2 亿美元，保证内置三国同档编成（最高 US 约 1.04 亿）合法。 */
+  budgetUsd: 120_000_000,
+  /** 最低步兵比例：步兵类单位数 / 基层单位总数。TBD */
+  minInfantryRatio: 0.25,
+  /** 五类兵种各自的数量 / 造价上限。TBD */
+  classCaps: Object.freeze({
+    recon: Object.freeze({ count: 20, costUsd: 50_000_000 }),
+    infantry: Object.freeze({ count: 40, costUsd: 20_000_000 }),
+    armor: Object.freeze({ count: 30, costUsd: 60_000_000 }),
+    support: Object.freeze({ count: 25, costUsd: 50_000_000 }),
+    hq: Object.freeze({ count: 15, costUsd: 15_000_000 }),
+  }),
+});
