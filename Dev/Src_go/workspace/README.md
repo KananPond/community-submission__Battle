@@ -6,7 +6,7 @@
 - `maps/`：**5 张调试图**（已随包提供，含 `json` 地形数据与 `svg` 预览），用于本地开发与自测
 - `bot/main.go`：模板 bot（stdin/stdout JSON）
 - `submission/`：交卷目录
-- `replays/`：本地回放输出
+- `replays/`：本地回放输出（已被 gitignore；用 `arena run --record replays/x.json` 生成，再用 `arena replay --in replays/x.json --html replays/x.html --verify` 复核并生成单文件 HTML viewer）
 
 > 规则见 [Dev/Docs/RULES.md](../../Docs/RULES.md)（当前 v0.12 草案，未冻结）。协议字段已在 M1 定型，
 > `bot/main.go` 是可跑通的模板——它每回合朝最近目标点走一格、看得见就开火，能完整打一局。

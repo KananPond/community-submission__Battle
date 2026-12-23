@@ -34,6 +34,20 @@ type MatchInput struct {
 	OnTurn func(TurnSummary)
 	// OnEvent 每条结算事件回调。
 	OnEvent func(Event)
+	// AfterTurn 每回合结算后回调（可选）。用于回放记录等需要引擎终态快照与真实提交命令的消费者。
+	// 回调发生在 OnTurn 之后；回调内不得再次调用非 skipTerrain 的 ViewFor。
+	AfterTurn func(e *Engine, trace TurnTrace)
+}
+
+// TurnTrace 是一回合真实提交与结算记录。
+type TurnTrace struct {
+	Turn       int // 刚结算的回合号（从 1 开始）
+	BlueOrders *protocol.Orders
+	RedOrders  *protocol.Orders
+	BlueSubmit SubmitResult
+	RedSubmit  SubmitResult
+	Summary    TurnSummary
+	Events     []Event
 }
 
 // CountPair 是双方的一对整数。
@@ -162,6 +176,12 @@ func RunMatch(in MatchInput) (*MatchResult, error) {
 		log = append(log, line)
 		if in.OnTurn != nil {
 			in.OnTurn(line)
+		}
+		if in.AfterTurn != nil {
+			in.AfterTurn(e, TurnTrace{
+				Turn: res.Turn, BlueOrders: blueOrders, RedOrders: redOrders,
+				BlueSubmit: subB, RedSubmit: subR, Summary: line, Events: res.Events,
+			})
 		}
 
 		// 阶段报告（R-7.1）：只出态势与当期分数，不参与终局计分
@@ -328,9 +348,9 @@ func ScoreSide(e *Engine, side string) *SideScore {
 		}
 	}
 	preserve := map[string]int{
-		"fighter":  airCount(e.Air[side]),
-		"battery":  batteries,
-		"uavPair":  stock / 2,
+		"fighter": airCount(e.Air[side]),
+		"battery": batteries,
+		"uavPair": stock / 2,
 	}
 	preserveScore := 0.0
 	for k, n := range preserve {
@@ -339,7 +359,7 @@ func ScoreSide(e *Engine, side string) *SideScore {
 
 	// 情报分
 	intel := map[string]int{
-		"surveillance":    e.Stats.SurveillanceAwards[side],
+		"surveillance":     e.Stats.SurveillanceAwards[side],
 		"designatedStrike": e.Stats.DesignatedStrikes[side],
 	}
 	intelScore := 0.0

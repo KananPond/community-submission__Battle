@@ -4,7 +4,7 @@
 
 A community-built engineering repo for an "AI Algorithm Battle" competition: LLMs develop a bot in Go under a time limit, bots fight bots in a deterministic battalion-level tactical wargame, and results are ranked with Glicko-2.
 
-> Status: **M3 draft mechanics are in the engine** (Go and JS implementations, behaviourally aligned); the rules are a v0.12 draft, and the judge chain is still pending.
+> Status: **M3 draft mechanics are in the engine** (rules v0.12 draft; `judge` still pending); **M4 Go ORBAT & benchmark bots and M5 replay + standalone HTML viewer are done** (video export intentionally out of scope for this M5 pass).
 > Development happens in `Dev/`; `Battle/` is the release area and only holds frozen artifacts.
 
 ## In one sentence
@@ -52,11 +52,13 @@ go build ./...
 
 go run ./cmd/arena check                  # self-check: catalog + 20 maps + protocol round-trip + 3 turns
 go run ./cmd/arena run --turns 60         # play all 3 stages (3×20)
-go test ./...                             # 62 tests
+go test ./...                             # all Go tests (incl. ORBAT JS parity & replay verify)
+go run ./cmd/arena run --turns 40 --record replay.json
+go run ./cmd/arena replay --in replay.json --html replay.html --verify
 ```
 
 The M3 draft mechanics are up: protocol v2, target indication, EW, UAVs, fighter pool with air-control checks, and multi-path victory; the same seed reproduces byte-for-byte.
-`judge` / `orbat` / `rating` / `replay` are still stubs. See [Dev/Src_go/README.md](Dev/Src_go/README.md) and [Dev/PLAN.md](Dev/PLAN.md).
+`orbat` and `replay` are implemented in Go; `judge` and `rating`/`rate` remain stubs. See [Dev/Src_go/README.md](Dev/Src_go/README.md) and [Dev/PLAN.md](Dev/PLAN.md).
 
 ## Documents
 

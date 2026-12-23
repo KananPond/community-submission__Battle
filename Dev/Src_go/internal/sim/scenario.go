@@ -1,19 +1,20 @@
 package sim
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"firefight/internal/data"
+	"firefight/internal/orbat"
 	"firefight/internal/protocol"
 )
 
 // 场景装配：地图 + 编制 → 一支能上场的部队。
 //
-// 编制（ORBAT）按 R-6.1「营级战斗队」的骨架：营部 1 + 3 个机动连（各 1 连部 +
-// 2 步枪班 + 1 步战车）+ 坦克排 + 火力支援 + 侦察 + 补给 + 电战 / 无人机 / 防空。
-// 远低于 R-6.2 的 100 上限——ORBAT 购买流程在 M3 之外，这里给一份固定编成。
+// 内置三国编成以 ORBAT 文档形式经 internal/orbat 同一套校验后装配；也可传自定义 BlueOrbat/RedOrbat。
 //
 // 初始部署按 R-1.5 落在各自的进场区（南 6 行 / 北 6 行）。规则说部署命令由 bot
 // 在第一帧下达，这里先给一个**确定性摆位**当"进场区集结"，第 1 回合 delay=0，
@@ -79,59 +80,6 @@ var Rosters = map[string]Roster{
 	},
 }
 
-// rosterEntry 是一份编成的「条目」：型号 + 编入哪个连 + 进场深度（0 最靠后，2 最靠前）。
-type rosterEntry struct {
-	kind  string
-	co    string
-	depth int
-	tag   string
-}
-
-func rosterEntries(country string) ([]rosterEntry, error) {
-	r, ok := Rosters[country]
-	if !ok {
-		return nil, fmt.Errorf("未知来源国 %s", country)
-	}
-	out := []rosterEntry{
-		{kind: r.HQ, co: "", depth: 0, tag: "hq"},
-		{kind: r.Arty, co: "", depth: 0, tag: "arty"},
-		{kind: r.Supply, co: "", depth: 0, tag: "supply"},
-		{kind: r.Jammer, co: "", depth: 0, tag: "jam"},
-		{kind: r.Detector, co: "", depth: 0, tag: "det"},
-		{kind: r.SAM, co: "", depth: 1, tag: "sam"},
-		{kind: r.Recon, co: "", depth: 2, tag: "recon"},
-	}
-	for i, o := range r.Operators {
-		out = append(out, rosterEntry{kind: o.Op, co: "", depth: 0, tag: fmt.Sprintf("op%d", i+1)})
-	}
-	for _, co := range []string{"c1", "c2", "c3"} {
-		out = append(out,
-			rosterEntry{kind: r.CoHQ, co: co, depth: 0, tag: co + "hq"},
-			rosterEntry{kind: r.Squad, co: co, depth: 2, tag: co + "-a"},
-			rosterEntry{kind: r.Squad, co: co, depth: 2, tag: co + "-b"},
-			rosterEntry{kind: r.IFV, co: co, depth: 1, tag: co + "-ifv"},
-		)
-	}
-	out = append(out,
-		rosterEntry{kind: r.Tank, co: "c1", depth: 1, tag: "tk1"},
-		rosterEntry{kind: r.Tank, co: "c1", depth: 1, tag: "tk2"},
-	)
-	return out, nil
-}
-
-// rosterUavStock 是该国编成里的无人机库存（型号 id → 架数）。
-func rosterUavStock(country string) (map[string]int, error) {
-	r, ok := Rosters[country]
-	if !ok {
-		return nil, fmt.Errorf("未知来源国 %s", country)
-	}
-	stock := map[string]int{}
-	for _, o := range r.Operators {
-		stock[o.Uav] += o.N
-	}
-	return stock, nil
-}
-
 // ScenarioConfig 是一局的配置。
 type ScenarioConfig struct {
 	MapID       string
@@ -139,6 +87,11 @@ type ScenarioConfig struct {
 	RedCountry  string
 	Seed        uint32
 	MapDir      string
+	// Map 非空时直接使用该地图（测试/回放用），优先于 MapID/MapDir。
+	Map *Map
+	// BlueOrbat / RedOrbat 可为 *orbat.Doc、map[string]any、[]byte 或 *orbat.Compiled；缺省用来源国内置编成。
+	BlueOrbat any
+	RedOrbat  any
 	// AirControl 是制空归属（R-4.5）：contested / blue / red。
 	AirControl string
 	// Fighters / Acm / Radars 是缺省值；地图文件里的 `config` 可以覆盖。
@@ -155,12 +108,99 @@ type Scenario struct {
 	Blue     []*Unit
 	Red      []*Unit
 	UavStock map[string]map[string]int
-	Config   ScenarioConfig
+	// OrbatSummary 是双方实际编译后的编制摘要（供摘要展示与回放记录）。
+	OrbatSummary map[string]orbat.Summary
+	Config       ScenarioConfig
 	// EngineConfig 是实际传给引擎的想定参数（地图 config 覆盖后的结果）。
 	EngineConfig EngineConfig
 }
 
-// CreateScenario 装配一局。
+// RosterOrbat 把内置国家编成转成一份与 JS 同构的 ORBAT 文档。
+func RosterOrbat(country string) (*orbat.Doc, error) {
+	r, ok := Rosters[country]
+	if !ok {
+		return nil, fmt.Errorf("未知来源国 %s", country)
+	}
+	units := []orbat.DocUnit{
+		{ID: "hq", Kind: r.HQ}, {ID: "arty", Kind: r.Arty},
+		{ID: "supply", Kind: r.Supply}, {ID: "jam", Kind: r.Jammer},
+		{ID: "det", Kind: r.Detector}, {ID: "sam", Kind: r.SAM}, {ID: "recon", Kind: r.Recon},
+	}
+	for i, op := range r.Operators {
+		units = append(units, orbat.DocUnit{ID: fmt.Sprintf("op%d", i+1), Kind: op.Op})
+	}
+	companies := make([]orbat.DocCompany, 0, 3)
+	for _, coID := range []string{"c1", "c2", "c3"} {
+		a, b, ifv := coID+"-a", coID+"-b", coID+"-ifv"
+		hq := coID + "hq"
+		units = append(units,
+			orbat.DocUnit{ID: hq, Kind: r.CoHQ}, orbat.DocUnit{ID: a, Kind: r.Squad},
+			orbat.DocUnit{ID: b, Kind: r.Squad}, orbat.DocUnit{ID: ifv, Kind: r.IFV},
+		)
+		companies = append(companies, orbat.DocCompany{
+			ID: coID, HQ: hq, Units: []string{a, b, ifv},
+			Platoons: []orbat.DocPlatoon{{ID: "p1", Units: []string{a, b}}, {ID: "p2", Units: []string{ifv}}},
+		})
+	}
+	units = append(units, orbat.DocUnit{ID: "tk1", Kind: r.Tank}, orbat.DocUnit{ID: "tk2", Kind: r.Tank})
+	companies[0].Units = append(companies[0].Units, "tk1", "tk2")
+	companies[0].Platoons = append(companies[0].Platoons, orbat.DocPlatoon{ID: "p3", Units: []string{"tk1", "tk2"}})
+
+	stock := map[string]int{}
+	for _, op := range r.Operators {
+		stock[op.Uav] += op.N
+	}
+	if len(stock) == 0 {
+		stock = nil
+	}
+	return &orbat.Doc{Version: orbat.Version, Country: country, Units: units, Companies: companies, UavStock: stock}, nil
+}
+
+func resolveSideOrbat(doc any, country string, cat *data.Catalog) (*orbat.Compiled, any, error) {
+	if compiled, ok := doc.(*orbat.Compiled); ok && compiled != nil {
+		return compiled, canonicalOrbatDoc(compiled), nil
+	}
+	if doc == nil {
+		roster, err := RosterOrbat(country)
+		if err != nil {
+			return nil, nil, err
+		}
+		doc = roster
+	}
+	compiled, err := orbat.Compile(doc, orbat.Options{Catalog: cat})
+	if err != nil {
+		return nil, nil, err
+	}
+	return compiled, canonicalOrbatDoc(compiled), nil
+}
+
+// canonicalOrbatDoc 生成可稳定 JSON 序列化、重新编译结果一致的精简文档。
+func canonicalOrbatDoc(c *orbat.Compiled) *orbat.Doc {
+	d := &orbat.Doc{
+		Version: orbat.Version, Units: make([]orbat.DocUnit, 0, len(c.Units)),
+		Companies: make([]orbat.DocCompany, 0, len(c.Companies)),
+		UavStock:  map[string]int{},
+	}
+	for _, u := range c.Units {
+		d.Units = append(d.Units, orbat.DocUnit{ID: u.ID, Kind: u.Kind})
+	}
+	for _, co := range c.Companies {
+		dc := orbat.DocCompany{ID: co.ID, HQ: co.HQ, Units: append([]string(nil), co.Units...)}
+		for _, p := range co.Platoons {
+			dc.Platoons = append(dc.Platoons, orbat.DocPlatoon{ID: p.ID, Units: append([]string(nil), p.Units...)})
+		}
+		d.Companies = append(d.Companies, dc)
+	}
+	for k, v := range c.UavStock {
+		d.UavStock[k] = v
+	}
+	if len(d.UavStock) == 0 {
+		d.UavStock = nil
+	}
+	return d
+}
+
+// CreateScenario 装配一局。非法 ORBAT 在创建引擎前被拒。
 func CreateScenario(cfg ScenarioConfig) (*Scenario, error) {
 	if cfg.MapID == "" {
 		cfg.MapID = "c01-burghaun"
@@ -194,46 +234,55 @@ func CreateScenario(cfg ScenarioConfig) (*Scenario, error) {
 	if err != nil {
 		return nil, err
 	}
-	m, err := LoadMap(cfg.MapDir, cfg.MapID)
+	m := cfg.Map
+	if m == nil {
+		m, err = LoadMap(cfg.MapDir, cfg.MapID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	blueComp, blueCanon, err := resolveSideOrbat(cfg.BlueOrbat, cfg.BlueCountry, cat)
+	if err != nil {
+		return nil, fmt.Errorf("蓝方 %w", err)
+	}
+	redComp, redCanon, err := resolveSideOrbat(cfg.RedOrbat, cfg.RedCountry, cat)
+	if err != nil {
+		return nil, fmt.Errorf("红方 %w", err)
+	}
+	// 回放/复核保存编译后的规范化 ORBAT，重放不依赖外部文件路径。
+	cfg.BlueOrbat = blueCanon
+	cfg.RedOrbat = redCanon
+
+	blue, err := buildSide(cat, m, protocol.SideBlue, blueComp, "b")
+	if err != nil {
+		return nil, err
+	}
+	red, err := buildSide(cat, m, protocol.SideRed, redComp, "r")
 	if err != nil {
 		return nil, err
 	}
 
-	blue, err := buildSide(cat, m, protocol.SideBlue, cfg.BlueCountry, "b")
-	if err != nil {
-		return nil, err
-	}
-	red, err := buildSide(cat, m, protocol.SideRed, cfg.RedCountry, "r")
-	if err != nil {
-		return nil, err
-	}
-
-	stockBlue, err := rosterUavStock(cfg.BlueCountry)
-	if err != nil {
-		return nil, err
-	}
-	stockRed, err := rosterUavStock(cfg.RedCountry)
-	if err != nil {
-		return nil, err
-	}
+	stockBlue := copyStock(blueComp.UavStock)
+	stockRed := copyStock(redComp.UavStock)
 	uavStock := map[string]map[string]int{
 		protocol.SideBlue: stockBlue,
 		protocol.SideRed:  stockRed,
 	}
 
 	uavCatalog := map[string]*data.Platform{}
+	seenModel := map[string]bool{}
 	for _, model := range append(append([]string(nil), keysOf(stockBlue)...), keysOf(stockRed)...) {
-		if _, seen := uavCatalog[model]; seen {
+		if seenModel[model] {
 			continue
 		}
+		seenModel[model] = true
 		if p, ok := cat.Platform(model); ok {
 			uavCatalog[model] = p
 		}
 	}
 
-	// 地图文件可以带一份 `config` 覆盖想定缺省值；现有地图都没有这个键
 	mapCfg, _ := m.Raw["config"].(map[string]any)
-
 	engineCfg := EngineConfig{
 		AirControl: mapString(mapCfg, "air_control", cfg.AirControl),
 		AirBlue: AirConfig{
@@ -244,23 +293,46 @@ func CreateScenario(cfg ScenarioConfig) (*Scenario, error) {
 			Fighters: mapInt(mapCfg, "red_fighters", cfg.Fighters),
 			Acm:      mapInt(mapCfg, "red_acm", cfg.Acm),
 		},
-		Radars: buildRadars(mapCfg, cfg.Radars, cfg.BlueCountry, cfg.RedCountry),
+		Radars:     buildRadars(mapCfg, cfg.Radars, cfg.BlueCountry, cfg.RedCountry),
 		UavStock:   uavStock,
 		UavCatalog: uavCatalog,
 		Catalog:    cat,
+		Mixed: map[string]MixedInfo{
+			protocol.SideBlue: {F: blueComp.Mixed.F, R: blueComp.Mixed.R, M: blueComp.Mixed.M, K: blueComp.Mixed.K},
+			protocol.SideRed:  {F: redComp.Mixed.F, R: redComp.Mixed.R, M: redComp.Mixed.M, K: redComp.Mixed.K},
+		},
 	}
 
 	eng := NewEngine(m, blue, red, cfg.Seed, engineCfg)
+	// NewEngine 会深拷单位；对外返回引擎内实际对象，避免拿到未写入 K 等运行参数的副本。
+	blueInEngine := make([]*Unit, 0, len(blue))
+	redInEngine := make([]*Unit, 0, len(red))
+	for _, u := range eng.Units {
+		if u.Side == protocol.SideBlue {
+			blueInEngine = append(blueInEngine, u)
+		} else if u.Side == protocol.SideRed {
+			redInEngine = append(redInEngine, u)
+		}
+	}
 	return &Scenario{
 		Engine:       eng,
 		Map:          m,
 		Catalog:      cat,
-		Blue:         blue,
-		Red:          red,
+		Blue:         blueInEngine,
+		Red:          redInEngine,
 		UavStock:     uavStock,
+		OrbatSummary: map[string]orbat.Summary{protocol.SideBlue: blueComp.Summary, protocol.SideRed: redComp.Summary},
 		Config:       cfg,
 		EngineConfig: engineCfg,
 	}, nil
+}
+
+func copyStock(src map[string]int) map[string]int {
+	out := make(map[string]int, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
 }
 
 // buildRadars 是反炮兵雷达点位（R-4.8：场外资产，点位不下发）。每方 `radars` 座，缺省 1。
@@ -326,40 +398,80 @@ func keysOf(m map[string]int) []string {
 	return out
 }
 
-// buildSide 造一侧的全部单位，并完成进场区摆位。
-func buildSide(cat *data.Catalog, m *Map, side, country, prefix string) ([]*Unit, error) {
-	entries, err := rosterEntries(country)
-	if err != nil {
-		return nil, err
-	}
-
-	units := make([]*Unit, 0, len(entries))
+// buildSide 按编译后的 ORBAT 造一侧单位，并完成进场区确定性摆位。
+func buildSide(cat *data.Catalog, m *Map, side string, comp *orbat.Compiled, prefix string) ([]*Unit, error) {
+	units := make([]*Unit, 0, len(comp.Units))
 	used := map[string]int{}
+	seenIDs := map[string]bool{}
 
-	for _, e := range entries {
-		id := prefix + "-" + e.tag
-		var u *Unit
-		if sq, ok := cat.Squad(e.kind); ok {
-			ws, err := resolveSquadWeapons(cat, sq)
-			if err != nil {
-				return nil, err
-			}
-			u = NewUnitFromSquad(id, side, e.kind, sq, e.co, ws)
-		} else if p, ok := cat.Platform(e.kind); ok {
-			ws, err := resolvePlatformWeapons(cat, p)
-			if err != nil {
-				return nil, err
-			}
-			u = NewUnitFromPlatform(id, side, e.kind, p, e.co, ws)
-		} else {
-			return nil, fmt.Errorf("%s 的编成引用了不存在的型号 %s", country, e.kind)
+	for _, e := range comp.Units {
+		id := e.ID
+		if !strings.HasPrefix(id, prefix+"-") {
+			id = prefix + "-" + id
 		}
+		if seenIDs[id] {
+			return nil, fmt.Errorf("ORBAT 单位 id 映射到场景后重复：%s", id)
+		}
+		seenIDs[id] = true
 
-		u.Pos = placeUnit(m, u, side, e.depth, len(units), len(entries), used)
+		var u *Unit
+		if e.Squad != nil {
+			ws, err := resolveSquadWeapons(cat, e.Squad)
+			if err != nil {
+				return nil, err
+			}
+			u = NewUnitFromSquad(id, side, e.Kind, e.Squad, e.Co, ws)
+		} else if e.Platform != nil {
+			ws, err := resolvePlatformWeapons(cat, e.Platform)
+			if err != nil {
+				return nil, err
+			}
+			u = NewUnitFromPlatform(id, side, e.Kind, e.Platform, e.Co, ws)
+		} else {
+			return nil, fmt.Errorf("编成型号 %s 不是可上图班组或平台", e.Kind)
+		}
+		if u.Supply != nil {
+			if u.Role == "battalion_hq" {
+				u.SupplyMaxTargets = 1
+			} else {
+				u.SupplyMaxTargets = protocol.MaxSupplyTargets
+			}
+		}
+		u.Facing = 0
+		if side == protocol.SideRed {
+			u.Facing = 180
+		}
+		u.Pos = placeUnit(m, u, side, depthFor(e), len(units), len(comp.Units), used)
 		used[u.Pos.Key()]++
 		units = append(units, u)
 	}
 	return units, nil
+}
+
+func depthFor(e orbat.CompiledUnit) int {
+	if e.Class == "infantry" || e.Class == "recon" {
+		return 2
+	}
+	if e.Class == "armor" || (e.Class == "support" && e.Role == "sam") {
+		return 1
+	}
+	return 0
+}
+
+// ScenarioConfigJSON 供回放元数据落盘（Map 字段是引擎对象，不直接序列化）。
+func ScenarioConfigJSON(cfg ScenarioConfig) map[string]any {
+	b, _ := json.Marshal(cfg.BlueOrbat)
+	r, _ := json.Marshal(cfg.RedOrbat)
+	var bm, rm any
+	_ = json.Unmarshal(b, &bm)
+	_ = json.Unmarshal(r, &rm)
+	return map[string]any{
+		"map_id": cfg.MapID,
+		// 不把相对 map_dir 写进自包含回放；重放优先使用内嵌地图数据。
+		"blue_country": cfg.BlueCountry, "red_country": cfg.RedCountry, "seed": cfg.Seed,
+		"air_control": cfg.AirControl, "fighters": cfg.Fighters, "acm": cfg.Acm, "radars": cfg.Radars,
+		"blue_orbat": bm, "red_orbat": rm,
+	}
 }
 
 // resolveSquadWeapons 把班组编成里的武器引用解析成完整武器（带件数）。
