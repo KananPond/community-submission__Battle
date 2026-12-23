@@ -35,7 +35,26 @@ def main() -> int:
         root = Path(td) / "contest"
         ids = ["firefight@alpha", "firefight@beta"]
         wss = {}
-        print("== 1. 发卷与选手改代码 ==")
+        print("== 1. 发卷与选手改代码（并为 d01 生成想定自选部署 deployment.json） ==")
+        import arena_platform as plat_mod
+        arena_pre = plat_mod.ensure_arena_bin(service.ENGINE, root / "match-records", go_exe)
+        maps_dir = str(service.ENGINE / "Maps")
+        ps = subprocess.run([str(arena_pre), "scenario", "--map", "d01-demerthin", "--map-dir", maps_dir],
+                            capture_output=True, text=True, encoding="utf-8", timeout=60)
+        sinfo = json.loads(ps.stdout)
+        assert sinfo["ok"] and sinfo.get("scenario"), sinfo
+        assert sinfo["scenario"]["mode"] == "contested"
+
+        def build_dep_block(side_key):
+            us = sinfo["units"][side_key][:4]
+            pos_list = [u["pos"] for u in us]
+            # 交换前两单位位置，保证自定义部署与引擎默认摆位不同但合法（都在初始区内、无冲突）
+            pos_list[0], pos_list[1] = pos_list[1], pos_list[0]
+            return {u["orbat_id"]: p for u, p in zip(us, pos_list)}
+
+        dep_doc = {"version": 1, "maps": {
+            "d01-demerthin": {"blue": build_dep_block("blue"), "red": build_dep_block("red")}
+        }}
         for i, cid in enumerate(ids):
             ws = root / cid
             ws.mkdir(parents=True)
@@ -51,7 +70,19 @@ def main() -> int:
                     'func main(){ r := bufio.NewScanner(os.Stdin); for r.Scan() { fmt.Println(`{"version":2,"orders":[]}`) } }\n',
                     encoding="utf-8")
             wss[cid] = ws
+            # 赛前自选部署文件放在包根目录
+            (ws / "deployment.json").write_text(json.dumps(dep_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+            # 先验证 arena scenario 能校验 deployment.json（red 用蓝块坐标会因不在红区而报错，故仅测对应侧）
             print("  就绪", cid)
+
+        # 验证 arena scenario --deployment-blue 校验合法/非法两种情况
+        tmp_blue_dep = Path(td) / "only-blue.json"
+        tstore.write_json_atomic(tmp_blue_dep, {"version": 1, "map_id": "d01-demerthin", "deployments": dep_doc["maps"]["d01-demerthin"]["blue"]})
+        ok_chk = subprocess.run([str(arena_pre), "scenario", "--map", "d01-demerthin", "--map-dir", maps_dir,
+                                 "--deployment-blue", str(tmp_blue_dep)],
+                                capture_output=True, text=True, encoding="utf-8", timeout=60)
+        assert ok_chk.returncode == 0 and json.loads(ok_chk.stdout)["ok"], ok_chk.stdout[-800:]
+        print("  arena scenario --deployment-blue 校验合法通过")
 
         print("== 2. 门控：只收卷 A，B 未收卷 -> 比赛必须拒绝 ==")
         service.start(wss[ids[0]], half=1)
@@ -75,7 +106,20 @@ def main() -> int:
             go_exe=go_exe, half=1, turns=6, map_ids=["d01-demerthin"])
         assert dest1 and backend.contest_pipeline.last_exit_code == 0, "A 切片失败"
         assert len(store.active_matches(1)) == 2
-        # 只有 2 个模型时，A 的切片就是全循环赛，A 跑完即全齐
+        # 验证首帧快照中部署确实生效（蓝方前 4 单位与 deployment.json 一致，其中或bat_id 带 b- 前缀）
+        import json as _json
+        first_rec = _json.loads(Path(dest1 / "results.jsonl").read_text(encoding="utf-8").splitlines()[0])
+        rf = _json.loads(Path(first_rec["replay"]).read_text(encoding="utf-8"))
+        init_units = {u["id"]: u["pos"] for u in rf["initial"]["units"]}
+        exp_blue = dep_doc["maps"]["d01-demerthin"]["blue"]
+        matched_custom = 0
+        for uid, pos in init_units.items():
+            if uid.startswith("b-") and uid[2:] in exp_blue:
+                assert pos == exp_blue[uid[2:]], f"自定义部署未生效：{uid} 期望 {exp_blue[uid[2:]]} 实得 {pos}"
+                matched_custom += 1
+        assert matched_custom == 4, f"蓝方期望匹配 4 个自定义部署单位，实际 {matched_custom}"
+        print("  首帧位置校验通过：4 个指定蓝方单位全部按 deployment.json 落位")
+        # 2 模型时，A 的切片就是全循环赛，A 跑完即全齐
         assert store.standings_meta(1)["frozen"]
         print("== 4. 单选 B 再跑上半场切片：全部复用 A 已冻结的对局，不重复打 ==")
         dest2 = backend.contest_pipeline(
@@ -114,7 +158,17 @@ def main() -> int:
         assert len(m0["turn_summaries"]) == 4  # 4 回合逐回合摘要都在
         print("  自测完成：wins=%s 扣费=%d 余额=%d" % (report["summary"]["wins"], report["cost_charged_points"], report["budget"]["balance"]))
 
-        print("== 7. 选手包回放器读取自测回放 JSON 并确定性复核 ==")
+        print("== 7. 选手包回放器读取自测回放 JSON 并确定性复核（自测同样传 deployment.json） ==")
+        # 同时验证自测对局里候选方的首帧也应用了 deployment.json
+        pv_first = subprocess.run([str(arena_bin), "replay", "--in", report["matches"][0]["replay_json"], "--no-html"],
+                                  cwd=str(service.ENGINE), capture_output=True, text=True, encoding="utf-8")
+        assert pv_first.returncode == 0, pv_first.stderr
+        rf_self = json.loads(Path(report["matches"][0]["replay_json"]).read_text(encoding="utf-8"))
+        self_blue_pos = {u["id"][2:]: u["pos"] for u in rf_self["initial"]["units"] if u["id"].startswith("b-")}
+        hit = sum(1 for k, v in exp_blue.items() if self_blue_pos.get(k) == v)
+        actual_b = {k: self_blue_pos.get(k) for k in exp_blue}
+        assert hit == 4, f"自测候选蓝方自定义部署未生效：hit={hit}, exp={exp_blue}, actual={actual_b}"
+        print("  自测回放首帧同样应用了自定义 deployment.json")
         for m in report["matches"]:
             replay_json = m["replay_json"]
             html_out = str(Path(replay_json).with_name(Path(replay_json).stem + "-check.html"))

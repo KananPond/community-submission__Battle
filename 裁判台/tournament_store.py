@@ -100,6 +100,57 @@ def read_json(path: str | Path) -> Any:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+# ---------------------------------------------------------------- deployment.json 辅助（赛前自选部署）
+def side_deployment_entries(raw: dict, map_id: str, side: str) -> tuple[bool, dict]:
+    """从选手的 deployment.json 中提取指定地图、指定方的 {unit: [c,r]} 字典。
+
+    返回 (是否适用于该地图, deployments 字典)。
+    提取规则与 Go sim.ParseDeploymentJSON 对齐，但输出统一为干净 deployments（不带 side/map_id 元数据），
+    供裁判台按本局蓝红方向生成临时单方部署文件传给 `arena run --deployment-blue/red`。
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("deployment.json 顶层必须是对象")
+    node = raw
+    if isinstance(node.get("maps"), dict):
+        maps = node["maps"]
+        sub = maps.get(map_id) or maps.get("*")
+        if sub is None:
+            return False, {}
+        node = sub
+    mid = node.get("map_id")
+    if isinstance(mid, str) and mid.strip() and mid != "*" and mid != map_id:
+        return False, {}
+    if isinstance(node.get("blue"), dict) or isinstance(node.get("red"), dict):
+        block = node.get(side)
+        deps = dict(block or {})
+    else:
+        block = node.get("deployments")
+        deps = dict(block) if isinstance(block, dict) else {
+            k: v for k, v in node.items() if k not in ("version", "side", "map_id", "maps")
+        }
+    clean = {}
+    for k, v in deps.items():
+        if k in ("version", "side", "map_id"):
+            continue
+        clean[str(k)] = v
+    return True, clean
+
+
+def write_side_deployment_json(src_path: str | Path, map_id: str, side: str, out_path: str | Path) -> Path | None:
+    """为某局某方写出规范化单方 deployment.json；若文件不适用该地图则返回 None（用想定区域默认摆位）。"""
+    src_path = Path(src_path)
+    if not src_path or not src_path.is_file():
+        return None
+    raw = read_json(src_path)
+    applies, entries = side_deployment_entries(raw, map_id, side)
+    if not applies or not entries:
+        return None
+    write_json_atomic(out_path, {
+        "version": 1, "map_id": map_id, "side": side, "deployments": entries,
+    })
+    return Path(out_path)
+
+
 # ---------------------------------------------------------------- 赛程与计分数学
 def derive_seed(base_seed: int, half: int, map_id: str, a: str, b: str) -> int:
     """无序对阵 {A,B} 在同一张图上的固定种子：换边两局共用同一种子，与切片执行顺序无关。"""

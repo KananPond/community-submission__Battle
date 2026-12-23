@@ -62,12 +62,13 @@ var moveCostRow = map[string][2]float64{
 // amphibiousWaterCost 是两栖车辆过水的代价。
 const amphibiousWaterCost = 3
 
-// MapObjective 是地图自带的目标点（R-1.3）。owner 属运行时状态，不在这里。
+// MapObjective 是地图自带的目标点（R-1.3）。InitialOwner 是想定指定的开局归属（缺省 neutral）。
 type MapObjective struct {
 	ID  string
 	Pos protocol.Pos
 	// Kind 是四类口径之一（core / edge / hub / height）。地图 json 缺了就自动分类。
-	Kind string
+	Kind         string
+	InitialOwner string
 }
 
 // Map 是一张解析好的战场。
@@ -91,6 +92,9 @@ type Map struct {
 	// Roads 是道路叠加层（[row][col]，1 = 有道路）；地图没给就是 nil。
 	Roads [][]int
 
+	// Scenario 是推演想定（剧本类型、初始区域多边形、任务简报与胜负条件）。
+	Scenario *ScenarioSpec
+
 	Objectives []MapObjective
 	Warnings   []string
 }
@@ -108,6 +112,7 @@ type rawMap struct {
 	ElevationM      [][]float64     `json:"elevation_m"`
 	Roads           json.RawMessage `json:"roads"`
 	Objectives      []rawObjective  `json:"objectives"`
+	Scenario        *ScenarioSpec   `json:"scenario"`
 }
 
 type rawGrid struct {
@@ -117,10 +122,11 @@ type rawGrid struct {
 }
 
 type rawObjective struct {
-	ID   string  `json:"id"`
-	Hex  *[2]int `json:"hex"`
-	Pos  *[2]int `json:"pos"`
-	Kind string  `json:"kind"`
+	ID           string  `json:"id"`
+	Hex          *[2]int `json:"hex"`
+	Pos          *[2]int `json:"pos"`
+	Kind         string  `json:"kind"`
+	InitialOwner string  `json:"initial_owner"`
 }
 
 // DefaultMapsDir 定位地图目录。
@@ -219,12 +225,24 @@ func ParseMap(buf []byte) (*Map, error) {
 			continue
 		}
 		m.Objectives = append(m.Objectives, MapObjective{
-			ID:   o.ID,
-			Pos:  protocol.Pos{(*h)[0], (*h)[1]},
-			Kind: o.Kind,
+			ID:           o.ID,
+			Pos:          protocol.Pos{(*h)[0], (*h)[1]},
+			Kind:         o.Kind,
+			InitialOwner: o.InitialOwner,
 		})
 	}
 	classifyObjectives(m)
+	m.Scenario = raw.Scenario
+	if m.Scenario != nil {
+		for i := range m.Objectives {
+			if v, ok := m.Scenario.InitialOwners[m.Objectives[i].ID]; ok && v != "" {
+				m.Objectives[i].InitialOwner = v
+			}
+			if m.Objectives[i].InitialOwner == "" {
+				m.Objectives[i].InitialOwner = protocol.OwnerNeutral
+			}
+		}
+	}
 
 	return m, nil
 }

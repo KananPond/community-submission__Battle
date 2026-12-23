@@ -42,10 +42,11 @@
     {
      "id": "O1",
      "hex": [
-      144,
-      42
+      105,
+      61
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "neutral"
     },
     {
      "id": "O2",
@@ -53,7 +54,8 @@
       122,
       12
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "neutral"
     },
     {
      "id": "O3",
@@ -61,41 +63,48 @@
       63,
       30
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "neutral"
     },
     {
      "id": "O4",
      "hex": [
-      32,
-      129
+      36,
+      69
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O5",
      "hex": [
-      23,
-      74
+      32,
+      129
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      89,
-      114
+      100,
+      44
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      45,
-      46
+      113,
+      77
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "contested",
+   "scenario_name": "「哈弗兰走廊」Demerthin 北德平原争夺（调试想定）",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 59.5,
@@ -111,8 +120,8 @@
     "svg": "d01-demerthin.svg"
    },
    "size_bytes": {
-    "json": 430269,
-    "svg": 4026193
+    "json": 434454,
+    "svg": 4029160
    }
   },
   {
@@ -141,26 +150,29 @@
     {
      "id": "O1",
      "hex": [
-      112,
-      53
+      46,
+      67
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "blue"
     },
     {
      "id": "O2",
      "hex": [
-      20,
+      21,
       63
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O3",
      "hex": [
-      99,
-      81
+      98,
+      84
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O4",
@@ -168,33 +180,39 @@
       15,
       104
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "blue"
     },
     {
      "id": "O5",
      "hex": [
-      31,
-      107
+      4,
+      61
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      8,
-      91
+      37,
+      51
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      105,
-      94
+      59,
+      80
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "attack_defense",
+   "scenario_name": "「单路防线」Wszembórz 村落攻守（调试想定）",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 52.9,
@@ -210,8 +228,8 @@
     "svg": "d02-wszemborz.svg"
    },
    "size_bytes": {
-    "json": 431093,
-    "svg": 3965100
+    "json": 435354,
+    "svg": 3967930
    }
   },
   {
@@ -240,60 +258,69 @@
     {
      "id": "O1",
      "hex": [
-      87,
-      60
+      86,
+      66
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "neutral"
     },
     {
      "id": "O2",
      "hex": [
-      76,
-      140
+      78,
+      142
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "neutral"
     },
     {
      "id": "O3",
      "hex": [
-      38,
-      139
+      40,
+      138
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "neutral"
     },
     {
      "id": "O4",
      "hex": [
-      15,
+      20,
       8
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O5",
      "hex": [
-      13,
-      23
+      146,
+      3
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      9,
-      143
+      83,
+      47
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      79,
-      31
+      90,
+      83
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "contested",
+   "scenario_name": "「易北河低地」Štolmíř 渡口争夺（调试想定）",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 51.1,
@@ -309,8 +336,8 @@
     "svg": "d03-stolmir.svg"
    },
    "size_bytes": {
-    "json": 452773,
-    "svg": 6418637
+    "json": 456752,
+    "svg": 6421609
    }
   },
   {
@@ -339,26 +366,29 @@
     {
      "id": "O1",
      "hex": [
-      15,
-      41
+      90,
+      85
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "red"
     },
     {
      "id": "O2",
      "hex": [
-      34,
-      28
+      35,
+      30
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O3",
      "hex": [
-      14,
-      22
+      15,
+      21
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O4",
@@ -366,33 +396,39 @@
       100,
       140
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "red"
     },
     {
      "id": "O5",
      "hex": [
-      124,
-      105
+      18,
+      146
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      60,
-      122
+      98,
+      69
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      24,
-      127
+      70,
+      95
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "breakthrough",
+   "scenario_name": "「田块走廊」Ulejno 平原穿插（调试想定）",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 57.5,
@@ -408,8 +444,8 @@
     "svg": "d04-ulejno.svg"
    },
    "size_bytes": {
-    "json": 434452,
-    "svg": 4681924
+    "json": 438676,
+    "svg": 4684756
    }
   },
   {
@@ -438,60 +474,69 @@
     {
      "id": "O1",
      "hex": [
-      142,
-      46
+      77,
+      77
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "red"
     },
     {
      "id": "O2",
      "hex": [
-      134,
-      33
+      132,
+      32
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O3",
      "hex": [
       122,
-      21
+      22
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O4",
      "hex": [
-      16,
-      140
+      28,
+      138
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "red"
     },
     {
      "id": "O5",
      "hex": [
-      27,
-      128
+      3,
+      91
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      101,
-      23
+      78,
+      58
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      81,
-      130
+      63,
+      90
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "counterattack",
+   "scenario_name": "「林缘反击」Zasutowo 林地村镇反击（调试想定）",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 51.7,
@@ -507,8 +552,8 @@
     "svg": "d05-zasutowo.svg"
    },
    "size_bytes": {
-    "json": 450623,
-    "svg": 5727163
+    "json": 454816,
+    "svg": 5729993
    }
   },
   {
@@ -537,60 +582,69 @@
     {
      "id": "O1",
      "hex": [
-      102,
-      51
+      89,
+      60
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "neutral"
     },
     {
      "id": "O2",
      "hex": [
-      93,
-      69
+      96,
+      72
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "neutral"
     },
     {
      "id": "O3",
      "hex": [
-      93,
-      35
+      97,
+      33
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "neutral"
     },
     {
      "id": "O4",
      "hex": [
-      139,
-      124
+      57,
+      138
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O5",
      "hex": [
-      57,
-      139
+      146,
+      42
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      85,
-      115
+      109,
+      54
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      75,
-      78
+      70,
+      71
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "contested",
+   "scenario_name": "「河谷走廊·双钳」Burghaun 河谷渡口争夺",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 40.4,
@@ -606,8 +660,8 @@
     "svg": "c01-burghaun.svg"
    },
    "size_bytes": {
-    "json": 452769,
-    "svg": 8406432
+    "json": 457448,
+    "svg": 8409394
    }
   },
   {
@@ -636,18 +690,20 @@
     {
      "id": "O1",
      "hex": [
-      24,
-      24
+      73,
+      74
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "blue"
     },
     {
      "id": "O2",
      "hex": [
-      38,
-      137
+      37,
+      136
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O3",
@@ -655,41 +711,48 @@
       143,
       54
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O4",
      "hex": [
-      123,
-      110
+      141,
+      131
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "blue"
     },
     {
      "id": "O5",
      "hex": [
-      141,
-      131
+      85,
+      146
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      50,
-      6
+      92,
+      64
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      42,
-      36
+      64,
+      89
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "attack_defense",
+   "scenario_name": "「富尔达北翼」Langenschwarz 丘陵防线抗击",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 37.6,
@@ -705,8 +768,8 @@
     "svg": "c02-langenschwarz.svg"
    },
    "size_bytes": {
-    "json": 452798,
-    "svg": 7871551
+    "json": 457712,
+    "svg": 7874376
    }
   },
   {
@@ -735,10 +798,11 @@
     {
      "id": "O1",
      "hex": [
-      6,
-      10
+      71,
+      71
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "blue"
     },
     {
      "id": "O2",
@@ -746,15 +810,17 @@
       49,
       87
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O3",
      "hex": [
       143,
-      48
+      46
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O4",
@@ -762,33 +828,39 @@
       91,
       127
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "blue"
     },
     {
      "id": "O5",
      "hex": [
-      63,
-      48
+      82,
+      19
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      76,
-      113
+      89,
+      59
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      33,
-      29
+      47,
+      62
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "breakthrough",
+   "scenario_name": "「东黑森突破口」Großentaft 制高点穿插",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 48.1,
@@ -804,8 +876,8 @@
     "svg": "c03-grossentaft.svg"
    },
    "size_bytes": {
-    "json": 452772,
-    "svg": 7891854
+    "json": 457608,
+    "svg": 7894690
    }
   },
   {
@@ -834,26 +906,29 @@
     {
      "id": "O1",
      "hex": [
-      42,
-      133
+      84,
+      60
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "red"
     },
     {
      "id": "O2",
      "hex": [
-      111,
-      12
+      113,
+      11
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O3",
      "hex": [
-      53,
+      55,
       23
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O4",
@@ -861,33 +936,39 @@
       24,
       96
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "red"
     },
     {
      "id": "O5",
      "hex": [
-      130,
-      91
+      123,
+      81
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      129,
-      11
+      67,
+      48
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      5,
-      77
+      104,
+      51
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "counterattack",
+   "scenario_name": "「富尔达西翼反扑」Hemmen 河湾反击",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 35.3,
@@ -903,8 +984,8 @@
     "svg": "c04-hemmen.svg"
    },
    "size_bytes": {
-    "json": 452752,
-    "svg": 10233213
+    "json": 457456,
+    "svg": 10236031
    }
   },
   {
@@ -933,10 +1014,11 @@
     {
      "id": "O1",
      "hex": [
-      31,
-      119
+      57,
+      95
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "neutral"
     },
     {
      "id": "O2",
@@ -944,7 +1026,8 @@
       137,
       60
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "neutral"
     },
     {
      "id": "O3",
@@ -952,41 +1035,48 @@
       58,
       23
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "neutral"
     },
     {
      "id": "O4",
      "hex": [
-      101,
-      29
+      96,
+      99
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O5",
      "hex": [
-      125,
-      133
+      96,
+      21
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      75,
-      73
+      37,
+      91
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      6,
-      104
+      74,
+      107
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "contested",
+   "scenario_name": "「霍夫走廊南口」Steigerwald 北缘遭遇争夺",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 45.0,
@@ -1002,8 +1092,8 @@
     "svg": "c05-oberschwarzach.svg"
    },
    "size_bytes": {
-    "json": 452810,
-    "svg": 6821812
+    "json": 457518,
+    "svg": 6824778
    }
   },
   {
@@ -1032,26 +1122,29 @@
     {
      "id": "O1",
      "hex": [
-      96,
-      125
+      55,
+      73
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "blue"
     },
     {
      "id": "O2",
      "hex": [
-      54,
+      53,
       5
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O3",
      "hex": [
       15,
-      37
+      36
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O4",
@@ -1059,33 +1152,39 @@
       12,
       125
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "blue"
     },
     {
      "id": "O5",
      "hex": [
-      30,
-      32
+      86,
+      37
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      43,
-      141
+      75,
+      70
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      88,
-      70
+      40,
+      60
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "attack_defense",
+   "scenario_name": "「密林防线」Burgwindheim 林地阵地防御战",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 43.8,
@@ -1101,8 +1200,8 @@
     "svg": "c06-burgwindheim.svg"
    },
    "size_bytes": {
-    "json": 452777,
-    "svg": 7633672
+    "json": 457382,
+    "svg": 7636496
    }
   },
   {
@@ -1131,60 +1230,69 @@
     {
      "id": "O1",
      "hex": [
-      32,
-      7
+      88,
+      81
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "red"
     },
     {
      "id": "O2",
      "hex": [
-      113,
-      63
+      114,
+      62
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O3",
      "hex": [
-      17,
-      84
+      16,
+      85
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O4",
      "hex": [
-      28,
-      49
+      9,
+      53
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "red"
     },
     {
      "id": "O5",
      "hex": [
-      9,
-      53
+      47,
+      100
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      120,
-      86
+      87,
+      61
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      110,
-      105
+      68,
+      86
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "breakthrough",
+   "scenario_name": "「林隙穿插」Mönchsambach 狭路纵深突破",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 45.5,
@@ -1200,8 +1308,8 @@
     "svg": "c07-moenchsambach.svg"
    },
    "size_bytes": {
-    "json": 452773,
-    "svg": 9138562
+    "json": 457495,
+    "svg": 9141392
    }
   },
   {
@@ -1230,60 +1338,69 @@
     {
      "id": "O1",
      "hex": [
-      134,
-      32
+      89,
+      73
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "red"
     },
     {
      "id": "O2",
      "hex": [
-      42,
+      40,
       10
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O3",
      "hex": [
-      100,
-      24
+      97,
+      20
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O4",
      "hex": [
-      5,
-      122
+      4,
+      123
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "red"
     },
     {
      "id": "O5",
      "hex": [
-      17,
-      36
+      74,
+      42
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      84,
-      130
+      96,
+      57
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      13,
-      144
+      68,
+      78
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "counterattack",
+   "scenario_name": "「梯田反击」Kappel 丘陵高地收复作战",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 44.9,
@@ -1299,8 +1416,8 @@
     "svg": "c08-kappel.svg"
    },
    "size_bytes": {
-    "json": 452768,
-    "svg": 7782255
+    "json": 457230,
+    "svg": 7785079
    }
   },
   {
@@ -1329,60 +1446,69 @@
     {
      "id": "O1",
      "hex": [
-      36,
-      62
+      52,
+      63
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "neutral"
     },
     {
      "id": "O2",
      "hex": [
-      18,
-      50
+      9,
+      51
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "neutral"
     },
     {
      "id": "O3",
      "hex": [
       71,
-      62
+      60
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "neutral"
     },
     {
      "id": "O4",
      "hex": [
-      115,
-      68
+      108,
+      65
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O5",
      "hex": [
-      144,
-      80
+      145,
+      81
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      83,
+      47,
       45
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      87,
-      84
+      58,
+      80
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "contested",
+   "scenario_name": "「水网桥头」Nové Mlýny 低地桥梁争夺",
    "military_in_bbox": true,
    "composition": {
     "开阔地": 47.4,
@@ -1398,8 +1524,8 @@
     "svg": "c09-nove-mlyny.svg"
    },
    "size_bytes": {
-    "json": 452781,
-    "svg": 6264056
+    "json": 457176,
+    "svg": 6267016
    }
   },
   {
@@ -1428,60 +1554,69 @@
     {
      "id": "O1",
      "hex": [
-      8,
-      116
+      48,
+      50
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "blue"
     },
     {
      "id": "O2",
      "hex": [
       10,
-      52
+      51
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O3",
      "hex": [
-      111,
-      39
+      110,
+      40
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O4",
      "hex": [
-      34,
-      5
+      32,
+      3
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "blue"
     },
     {
      "id": "O5",
      "hex": [
-      45,
-      14
+      7,
+      71
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      125,
-      64
+      61,
+      63
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      24,
-      74
+      47,
+      26
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "breakthrough",
+   "scenario_name": "「长路突击」Hradištko 低地道路走廊突破",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 47.4,
@@ -1497,8 +1632,8 @@
     "svg": "c10-hradistko.svg"
    },
    "size_bytes": {
-    "json": 452780,
-    "svg": 6956984
+    "json": 457424,
+    "svg": 6959816
    }
   },
   {
@@ -1527,10 +1662,11 @@
     {
      "id": "O1",
      "hex": [
-      69,
-      92
+      77,
+      68
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "blue"
     },
     {
      "id": "O2",
@@ -1538,49 +1674,57 @@
       71,
       27
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O3",
      "hex": [
-      32,
-      27
+      34,
+      26
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O4",
      "hex": [
-      47,
-      138
+      55,
+      133
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "blue"
     },
     {
      "id": "O5",
      "hex": [
-      64,
-      143
+      17,
+      3
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      14,
-      55
+      81,
+      50
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      86,
-      50
+      63,
+      81
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "attack_defense",
+   "scenario_name": "「镇区攻坚」Litol 高密度街区争夺",
    "military_in_bbox": true,
    "composition": {
     "开阔地": 42.5,
@@ -1596,8 +1740,8 @@
     "svg": "c11-litol.svg"
    },
    "size_bytes": {
-    "json": 452770,
-    "svg": 6729881
+    "json": 457208,
+    "svg": 6732705
    }
   },
   {
@@ -1626,60 +1770,69 @@
     {
      "id": "O1",
      "hex": [
-      34,
-      68
+      77,
+      74
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "red"
     },
     {
      "id": "O2",
      "hex": [
       136,
-      123
+      124
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O3",
      "hex": [
-      22,
-      43
+      27,
+      41
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O4",
      "hex": [
-      80,
-      14
+      85,
+      3
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "red"
     },
     {
      "id": "O5",
      "hex": [
-      94,
-      5
+      3,
+      119
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      49,
-      126
+      103,
+      61
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      139,
-      50
+      51,
+      73
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "attack_defense",
+   "scenario_name": "「尼斯河渡口」Skorogoszcz 强渡夺桥",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 54.0,
@@ -1695,8 +1848,8 @@
     "svg": "c12-skorogoszcz.svg"
    },
    "size_bytes": {
-    "json": 452778,
-    "svg": 4541146
+    "json": 457265,
+    "svg": 4543956
    }
   },
   {
@@ -1725,10 +1878,11 @@
     {
      "id": "O1",
      "hex": [
-      106,
-      129
+      75,
+      93
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "neutral"
     },
     {
      "id": "O2",
@@ -1736,49 +1890,57 @@
       129,
       22
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "neutral"
     },
     {
      "id": "O3",
      "hex": [
-      118,
-      79
+      120,
+      78
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "neutral"
     },
     {
      "id": "O4",
      "hex": [
-      85,
-      6
+      63,
+      41
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O5",
      "hex": [
-      101,
-      5
+      84,
+      4
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      39,
-      17
+      73,
+      74
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      17,
-      117
+      65,
+      109
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "contested",
+   "scenario_name": "「林岛遭遇」Dąbrowa 平原开阔正面争夺",
    "military_in_bbox": true,
    "composition": {
     "开阔地": 47.3,
@@ -1794,8 +1956,8 @@
     "svg": "c13-dabrowa.svg"
    },
    "size_bytes": {
-    "json": 452775,
-    "svg": 5329837
+    "json": 457015,
+    "svg": 5332787
    }
   },
   {
@@ -1824,60 +1986,69 @@
     {
      "id": "O1",
      "hex": [
-      57,
-      23
+      37,
+      69
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "blue"
     },
     {
      "id": "O2",
      "hex": [
-      22,
-      11
+      21,
+      10
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O3",
      "hex": [
-      111,
-      64
+      114,
+      63
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "blue"
     },
     {
      "id": "O4",
      "hex": [
-      91,
-      129
+      34,
+      19
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "blue"
     },
     {
      "id": "O5",
      "hex": [
-      35,
-      19
+      91,
+      129
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      85,
-      26
+      21,
+      57
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      110,
-      113
+      41,
+      90
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "breakthrough",
+   "scenario_name": "「针叶林渗透」Stobrawa 林带穿插与封锁",
    "military_in_bbox": true,
    "composition": {
     "开阔地": 46.0,
@@ -1893,8 +2064,8 @@
     "svg": "c14-stobrawa.svg"
    },
    "size_bytes": {
-    "json": 452767,
-    "svg": 4076413
+    "json": 457284,
+    "svg": 4079237
    }
   },
   {
@@ -1923,60 +2094,69 @@
     {
      "id": "O1",
      "hex": [
-      7,
-      84
+      82,
+      86
      ],
-     "kind": "core"
+     "kind": "core",
+     "initial_owner": "red"
     },
     {
      "id": "O2",
      "hex": [
-      144,
-      13
+      145,
+      11
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O3",
      "hex": [
-      103,
+      104,
       14
      ],
-     "kind": "hub"
+     "kind": "hub",
+     "initial_owner": "red"
     },
     {
      "id": "O4",
      "hex": [
-      86,
+      77,
       13
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "red"
     },
     {
      "id": "O5",
      "hex": [
-      57,
-      33
+      56,
+      34
      ],
-     "kind": "height"
+     "kind": "height",
+     "initial_owner": "neutral"
     },
     {
      "id": "O6",
      "hex": [
-      132,
-      62
+      74,
+      70
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     },
     {
      "id": "O7",
      "hex": [
-      9,
-      20
+      62,
+      96
      ],
-     "kind": "edge"
+     "kind": "edge",
+     "initial_owner": "neutral"
     }
    ],
+   "scenario_mode": "counterattack",
+   "scenario_name": "「林田反击」Borkowice 村落反击",
    "military_in_bbox": false,
    "composition": {
     "开阔地": 53.1,
@@ -1992,8 +2172,8 @@
     "svg": "c15-borkowice.svg"
    },
    "size_bytes": {
-    "json": 452790,
-    "svg": 4783330
+    "json": 457149,
+    "svg": 4786140
    }
   }
  ]

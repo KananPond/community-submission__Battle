@@ -22,6 +22,7 @@ import { STACK_LIMIT } from '../protocol/version.js';
 import { makeRng, seedFrom } from './rng.js';
 import { bearing, hasLos, findPath, inMap, inSector } from './map.js';
 import { computeMixed } from './orbat.js';
+import { inEnemyInitialZone } from './scenarioSpec.js';
 import {
   AIR,
   C2,
@@ -103,7 +104,12 @@ export function createEngine({ map, blue, red, seed = 1, config = {} }) {
     resolved: 0,
     units,
     byId,
-    objectives: map.objectives.map((o) => ({ ...o, owner: 'neutral' })),
+    objectives: map.objectives.map((o) => ({
+      id: o.id,
+      pos: o.pos,
+      kind: o.kind,
+      owner: o.initialOwner === 'blue' || o.initialOwner === 'red' ? o.initialOwner : 'neutral',
+    })),
     /** 排队中的间瞄 / 空袭 / 拔雷达任务 */
     missions: [],
     /** 烟幕：hexKey → 剩余回合 */
@@ -1875,14 +1881,16 @@ function endOfTurn(engine) {
   engine.rejections = { blue: [], red: [] };
 }
 
-/** R-7.4 持续监视：己方有在空无人机位于敌方进场区 → 计数 +1，满 3 得 6 分并清零重计。 */
+/** R-7.4 持续监视：己方有在空无人机位于敌方初始区域（或旧南北进场区）→ 计数 +1，满 3 得 6 分并清零重计。 */
 function trackSurveillance(engine) {
   for (const side of ['blue', 'red']) {
     const zone = enemyEntryRows(engine, side);
-    const covering = engine.units.some(
-      (u) => u.isUav && !u.destroyed && u.side === side && !u.jammed
-        && u.pos[1] >= zone[0] && u.pos[1] <= zone[1],
-    );
+    const foe = side === 'blue' ? 'red' : 'blue';
+    const covering = engine.units.some((u) => {
+      if (!(u.isUav && !u.destroyed && u.side === side && !u.jammed)) return false;
+      if (inEnemyInitialZone(engine, foe, u.pos) !== null) return inEnemyInitialZone(engine, foe, u.pos);
+      return u.pos[1] >= zone[0] && u.pos[1] <= zone[1];
+    });
     if (!covering) {
       engine.stats.surveillance[side] = 0;
       continue;
@@ -2145,7 +2153,7 @@ function checkVictory(engine) {
     }
 
     // V4 城镇夺控：连续 3 回合控制全部 core 目标点
-    if (engine.stats.coreHold[side] >= SCORING.victory.coreHoldTurns) triggered[side].push('V4');
+    if ((engine.scenarioMode ?? 'contested') === 'contested' && engine.stats.coreHold[side] >= SCORING.victory.coreHoldTurns) triggered[side].push('V4');
 
     // V5 全歼：敌方全部作战算子被消灭
     if (foeInit.combat > 0 && !engine.units.some((u) => !u.destroyed && u.side === foe && isCombatUnit(u))) {

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12000 13500" width="100%" font-family="Noto Sans SC, Source Han Sans SC, system-ui, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12000 13600" width="100%" font-family="Noto Sans SC, Source Han Sans SC, system-ui, sans-serif">
 <rect width="12000" height="13500" fill="#0B1016"/>
 <defs>
 <pattern id="wood" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="2.5" cy="2.5" r="1.4" fill="#2E6040"/><circle cx="7.5" cy="6.5" r="1.4" fill="#2E6040"/></pattern>
@@ -9337,27 +9337,13 @@
 <use href="#land3"/>
 <use href="#land4"/>
 </g>
-<circle cx="7980" cy="8232" r="130" fill="#0B1016" opacity="0.75"/>
-<circle cx="7980" cy="8232" r="105" fill="none" stroke="#E2574C" stroke-width="25"/>
-<text x="7980" y="8272" fill="#F3EDE0" font-size="110" font-weight="500" text-anchor="middle">O1</text>
-<circle cx="7332" cy="6900" r="130" fill="#0B1016" opacity="0.75"/>
-<circle cx="7332" cy="6900" r="105" fill="none" stroke="#E0D14C" stroke-width="25"/>
-<text x="7332" y="6940" fill="#F3EDE0" font-size="110" font-weight="500" text-anchor="middle">O2</text>
-<circle cx="7332" cy="9348" r="130" fill="#0B1016" opacity="0.75"/>
-<circle cx="7332" cy="9348" r="105" fill="none" stroke="#E0D14C" stroke-width="25"/>
-<text x="7332" y="9388" fill="#F3EDE0" font-size="110" font-weight="500" text-anchor="middle">O3</text>
-<circle cx="10644" cy="2940" r="130" fill="#0B1016" opacity="0.75"/>
-<circle cx="10644" cy="2940" r="105" fill="none" stroke="#9C7BE0" stroke-width="25"/>
-<text x="10644" y="2980" fill="#F3EDE0" font-size="110" font-weight="500" text-anchor="middle">O4</text>
-<circle cx="4740" cy="1860" r="130" fill="#0B1016" opacity="0.75"/>
-<circle cx="4740" cy="1860" r="105" fill="none" stroke="#9C7BE0" stroke-width="25"/>
-<text x="4740" y="1900" fill="#F3EDE0" font-size="110" font-weight="500" text-anchor="middle">O5</text>
-<circle cx="6756" cy="3588" r="130" fill="#0B1016" opacity="0.75"/>
-<circle cx="6756" cy="3588" r="105" fill="none" stroke="#E09A4C" stroke-width="25"/>
-<text x="6756" y="3628" fill="#F3EDE0" font-size="110" font-weight="500" text-anchor="middle">O6</text>
-<circle cx="6036" cy="6252" r="130" fill="#0B1016" opacity="0.75"/>
-<circle cx="6036" cy="6252" r="105" fill="none" stroke="#E09A4C" stroke-width="25"/>
-<text x="6036" y="6292" fill="#F3EDE0" font-size="110" font-weight="500" text-anchor="middle">O7</text>
+
+
+
+
+
+
+
 <text x="636" y="12370" fill="#5F6B78" font-size="90" text-anchor="middle">0</text>
 <text x="1356" y="12370" fill="#5F6B78" font-size="90" text-anchor="middle">10</text>
 <text x="2076" y="12370" fill="#5F6B78" font-size="90" text-anchor="middle">20</text>
@@ -9441,4 +9427,52 @@
 <circle cx="11200" cy="12990" r="55" fill="none" stroke="#9C7BE0" stroke-width="20"/>
 <text x="11290" y="13020" fill="#A9B4BF" font-size="90">高地/观测哨</text>
 <text x="600" y="13240" fill="#55616D" font-size="85">数据：OpenStreetMap contributors (ODbL) + Mapzen Terrain Tiles（AWS Open Data）　|　自绘六角格，未使用境外地图瓦片　|　坐标为推演范围，不作导航用途</text>
+
+
+
+
+
+<!-- M7-SCENARIO-OVERLAY-START -->
+<g id="m7-scenario-overlay">
+<polygon points="2908.3,9774.2 3351.8,10068.0 4303.0,9562.6 4307.3,9030.5 2989.0,6550.8 2545.4,6257.0 1594.3,6762.5 1590.0,7294.6" fill="#4FA8FF" fill-opacity="0.15" stroke="#4FA8FF" stroke-width="30.0" stroke-linejoin="round"/>
+<polygon points="2908.3,9774.2 3351.8,10068.0 4303.0,9562.6 4307.3,9030.5 2989.0,6550.8 2545.4,6257.0 1594.3,6762.5 1590.0,7294.6" fill="none" stroke="#F3EDE0" stroke-opacity="0.55" stroke-width="9.0" stroke-dasharray="80,60"/>
+<text x="2940" y="8160" fill="#4FA8FF" font-size="170" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#0B1016" stroke-width="35">蓝方初始区域（可自选部署）</text>
+<circle cx="2940" cy="8230" r="25" fill="#4FA8FF"/>
+<polygon points="9265.9,6393.8 9709.4,6688.3 10659.8,6182.2 10664.2,5650.1 9345.8,3171.1 8902.3,2876.6 7951.2,3382.1 7947.6,3914.2" fill="#FF5F5F" fill-opacity="0.15" stroke="#FF5F5F" stroke-width="30.0" stroke-linejoin="round"/>
+<polygon points="9265.9,6393.8 9709.4,6688.3 10659.8,6182.2 10664.2,5650.1 9345.8,3171.1 8902.3,2876.6 7951.2,3382.1 7947.6,3914.2" fill="none" stroke="#F3EDE0" stroke-opacity="0.55" stroke-width="9.0" stroke-dasharray="80,60"/>
+<text x="9276" y="4776" fill="#FF5F5F" font-size="170" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#0B1016" stroke-width="35">红方初始区域（可自选部署）</text>
+<circle cx="9276" cy="4846" r="25" fill="#FF5F5F"/>
+<defs><marker id="m7arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="90" markerHeight="90" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#FFD166"/></marker></defs>
+<line x1="6108" y1="6468" x2="3827" y2="7686" stroke="#FFD166" stroke-width="25" stroke-dasharray="70,45" marker-end="url(#m7arrow)" opacity="0.9"/>
+<line x1="6108" y1="6468" x2="8389" y2="5250" stroke="#FFD166" stroke-width="25" stroke-dasharray="70,45" marker-end="url(#m7arrow)" opacity="0.9"/>
+<circle cx="7044" cy="7548" r="140" fill="#0B1016" opacity="0.85"/>
+<circle cx="7044" cy="7548" r="110" fill="none" stroke="#E2574C" stroke-width="28"/>
+<text x="7044" y="7588" fill="#F3EDE0" font-size="115" font-weight="600" text-anchor="middle">O1</text>
+<circle cx="7548" cy="6720" r="140" fill="#0B1016" opacity="0.85"/>
+<circle cx="7548" cy="6720" r="110" fill="none" stroke="#E0D14C" stroke-width="28"/>
+<text x="7548" y="6760" fill="#F3EDE0" font-size="115" font-weight="600" text-anchor="middle">O2</text>
+<circle cx="7620" cy="9492" r="140" fill="#0B1016" opacity="0.85"/>
+<circle cx="7620" cy="9492" r="110" fill="none" stroke="#E0D14C" stroke-width="28"/>
+<text x="7620" y="9532" fill="#F3EDE0" font-size="115" font-weight="600" text-anchor="middle">O3</text>
+<circle cx="4740" cy="1932" r="140" fill="#0B1016" opacity="0.85"/>
+<circle cx="4740" cy="1932" r="110" fill="none" stroke="#9C7BE0" stroke-width="28"/>
+<text x="4740" y="1972" fill="#F3EDE0" font-size="115" font-weight="600" text-anchor="middle">O4</text>
+<circle cx="11148" cy="8880" r="140" fill="#0B1016" opacity="0.85"/>
+<circle cx="11148" cy="8880" r="110" fill="none" stroke="#9C7BE0" stroke-width="28"/>
+<text x="11148" y="8920" fill="#F3EDE0" font-size="115" font-weight="600" text-anchor="middle">O5</text>
+<circle cx="8484" cy="7980" r="140" fill="#0B1016" opacity="0.85"/>
+<circle cx="8484" cy="7980" r="110" fill="none" stroke="#E09A4C" stroke-width="28"/>
+<text x="8484" y="8020" fill="#F3EDE0" font-size="115" font-weight="600" text-anchor="middle">O6</text>
+<circle cx="5676" cy="6792" r="140" fill="#0B1016" opacity="0.85"/>
+<circle cx="5676" cy="6792" r="110" fill="none" stroke="#E09A4C" stroke-width="28"/>
+<text x="5676" y="6832" fill="#F3EDE0" font-size="115" font-weight="600" text-anchor="middle">O7</text>
+<rect x="600" y="13190" width="10800" height="300" rx="50" fill="#121922" opacity="0.92" stroke="#2A3644" stroke-width="8"/>
+<text x="710" y="13395" fill="#F3EDE0" font-size="150" font-weight="500">推演想定：「河谷走廊·双钳」Burghaun 河谷渡口争夺   ｜   争夺剧本　—　胜负：沿用 R-7.2 争夺规则</text>
+<rect x="690" y="1250" width="3100" height="640" rx="40" fill="#0B1016" opacity="0.72"/>
+<rect x="770" y="1360" width="170" height="100" fill="#4FA8FF" fill-opacity="0.5" stroke="#4FA8FF" stroke-width="15"/>
+<text x="1010" y="1450" fill="#BFDFFF" font-size="120">蓝方初始区域（deployment.json 自选）</text>
+<rect x="770" y="1620" width="170" height="100" fill="#FF5F5F" fill-opacity="0.5" stroke="#FF5F5F" stroke-width="15"/>
+<text x="1010" y="1710" fill="#FFC4C4" font-size="120">红方初始区域（deployment.json 自选）</text>
+</g>
+<!-- M7-SCENARIO-OVERLAY-END -->
 </svg>

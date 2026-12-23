@@ -64,15 +64,18 @@ SVG 四边也标了同样的经纬度刻度，可直接读数比对。
 1. **地物**：从 OpenStreetMap 拉取建筑、道路、水系、林地、水体（含 multipolygon 关系），按 **5km 分块**抓取后合并去重。
 2. **高程**：Mapzen Terrain Tiles（AWS Open Data，Terrarium z=12 ≈ 24m/px），按 22500 个六角格心取格内均值。
 3. **分类**：格心做点在多边形内判定 → 林地/水体；建筑按面积占比分档 → 密度；高程按分位 → 高地/缓丘。
-4. **自动挑 7 个目标点并分四类**（`core` 1 / `hub` 2 / `height` 2 / `edge` 2）：分别按建筑密度、道路交叉数、高程打分，相互间隔 ≥ 15 格（不够时逐格放宽，但不低于一半）、避开边缘 5 格与水面。
-5. **出图**：自绘 SVG，按密度分级绘制建筑轮廓。
+4. **绑定推演想定并选定战斗目标**（由 `tools/apply_scenarios.py` 写入 `scenario` 与 `objectives`）：
+   每张图参考真实冷战计划与真实经纬度/地貌配有一份想定（争夺 `contested`、攻守 `attack_defense`、反击 `counterattack`、突破-阻截 `breakthrough` 四类）。
+   `objectives` 由想定指定（`core×1 / hub×2 / height×2 / edge×2`，间距 ≥7 格），`scenario.initial_zones` 画出蓝/红初始区域多边形供模型赛前交 `deployment.json` 自选落位。
+   非争夺剧本的目标 `initial_owner` 按攻守角色预置归属；SVG 覆盖层已画出初始区域、进攻方向箭头与想定信息条。
+5. **出图与同步**：重放想定叠加用 `python tools/apply_scenarios.py`（自动调用 `tools/atlas_index.py` 刷新 `index.json` / `CATALOG.md` / `index.html`，并同步 `Dev/Src_go/Maps`、`Dev/Src_go/workspace/maps` 与 `Battle/Maps`）。
 
 复现（脚本在仓库根 `tools/`，结果缓存在 `tools/.cache/`）：
 
 ```bash
 python tools/list_sites.py      # 从六个区域捞真实村镇作为候选
 python tools/atlas_build.py     # 构建全部地图（可传 id 只建一张）
-python tools/atlas_index.py     # 生成 index.json / CATALOG.md / index.html
+python tools/apply_scenarios.py  # 应用/重绘全部 20 张图的推演想定、目标点与 SVG 初始区域并同步副本（纯标准库）
 ```
 
 ## 6. 合规说明

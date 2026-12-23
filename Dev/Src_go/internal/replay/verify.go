@@ -52,6 +52,8 @@ func Verify(f *File) VerifyResult {
 		Seed: f.Scenario.Seed, AirControl: f.Scenario.AirControl,
 		Fighters: f.Scenario.Fighters, Acm: f.Scenario.Acm, Radars: f.Scenario.Radars,
 		BlueOrbat: f.Scenario.BlueOrbat, RedOrbat: f.Scenario.RedOrbat,
+		BlueDeployment: deploymentFromMeta(f.Scenario.BlueDeployment),
+		RedDeployment:  deploymentFromMeta(f.Scenario.RedDeployment),
 	})
 	if err != nil {
 		return VerifyResult{OK: false, Reason: "按回放参数重建场景失败：" + err.Error(), MismatchFrame: -1}
@@ -111,6 +113,17 @@ func Verify(f *File) VerifyResult {
 		return VerifyResult{OK: false, CheckedFrames: compared, Reason: fmt.Sprintf("终局结果不一致：重算 %+v，原记录 %+v", actualOutcome, f.Outcome)}
 	}
 	return VerifyResult{OK: true, Turns: len(f.Turns), CheckedFrames: compared}
+}
+
+func deploymentFromMeta(m map[string][2]int) sim.Deployment {
+	if len(m) == 0 {
+		return nil
+	}
+	out := sim.Deployment{}
+	for k, v := range m {
+		out[k] = protocol.Pos{v[0], v[1]}
+	}
+	return out
 }
 
 func mapFromReplay(f *File) (*sim.Map, error) {

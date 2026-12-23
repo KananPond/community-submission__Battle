@@ -223,6 +223,8 @@ def run_arena_cli(arena_bin: Path, engine_dir: Path, maps_dir: Path, spec: dict,
             argv += ["--blue-level", spec["blue_level"]]
         if spec.get("blue_orbat"):
             argv += ["--orbat-blue", str(spec["blue_orbat"])]
+        if spec.get("blue_deployment"):
+            argv += ["--deployment-blue", str(spec["blue_deployment"])]
     else:
         argv += ["--blue-level", spec.get("blue_level") or "medium"]
     if spec.get("red_bot"):
@@ -231,6 +233,8 @@ def run_arena_cli(arena_bin: Path, engine_dir: Path, maps_dir: Path, spec: dict,
             argv += ["--red-level", spec["red_level"]]
         if spec.get("red_orbat"):
             argv += ["--orbat-red", str(spec["red_orbat"])]
+        if spec.get("red_deployment"):
+            argv += ["--deployment-red", str(spec["red_deployment"])]
     else:
         argv += ["--red-level", spec.get("red_level") or "medium"]
     try:
@@ -458,6 +462,21 @@ class SelftestPlatform:
             }
             side_args = self._side_args(bot_args, oid, cand_is_blue, cand_country, avail)
             spec.update(side_args)
+            # 赛前自选部署：候选模型当前 deployment.json 与对手上半场冻结 deployment.json
+            dep_root = out_dir / "deployments"
+            dep_root.mkdir(parents=True, exist_ok=True)
+            c_dep_path = None
+            o_dep_path = None
+            if cand_is_blue:
+                c_dep_path, o_dep_path = bot_args.get("candidate_deployment"), (bot_args["opponents"][oid].get("deployment"))
+            else:
+                c_dep_path, o_dep_path = bot_args["opponents"][oid].get("deployment"), bot_args.get("candidate_deployment")
+            for side_key, srcp, field in (("blue", c_dep_path, "blue_deployment"), ("red", o_dep_path, "red_deployment")):
+                if srcp:
+                    outp = dep_root / f"leg{idx}-{side_key}.json"
+                    w = tstore.write_side_deployment_json(srcp, map_id, side_key, outp)
+                    if w is not None:
+                        spec[field] = str(w.resolve())
             spec["result_json"] = str(result_path)
             spec["replay_json"] = str(replay_path)
 
@@ -573,21 +592,33 @@ class SelftestPlatform:
         cand_exe = compile_bot_exe(cand_src, cand_sha, cache_root, self.engine_dir, self.go_exe)
         log("候选 bot 已就绪（源码哈希 %s）" % cand_sha[:12])
 
+        cand_dep_file = None
+        for dc in (cand_src / "deployment.json",
+                   Path(self.ws) / "workspace" / "deployment.json",
+                   Path(self.ws) / "deployment.json",
+                   Path(self.ws) / "workspace" / "submission" / "deployment.json"):
+            if dc.is_file():
+                cand_dep_file = dc
+                break
         bot_args = {"candidate_exe": str(cand_exe), "candidate_orbat": str(cand_orbat) if cand_orbat else None,
-                    "candidate_id": self.contestant, "opponents": {}}
+                    "candidate_id": self.contestant,
+                    "candidate_deployment": str(cand_dep_file) if cand_dep_file else None,
+                    "opponents": {}}
         for oid in opp_ids:
             o = avail[oid]
             if o["kind"] == "baseline":
                 bot_args["opponents"][oid] = {"exe": None, "level": o["level"], "orbat": None,
-                                              "country": o.get("country") or "RU"}
+                                              "country": o.get("country") or "RU", "deployment": None}
             else:
                 snap = Path(o["snapshot_dir"])
                 o_exe = compile_bot_exe(snap, o["tree_sha256"], cache_root, self.engine_dir, self.go_exe)
                 o_orbat = snap / "orbat.json"
+                o_dep = snap / "deployment.json"
                 bot_args["opponents"][oid] = {
                     "exe": str(o_exe), "level": None,
                     "orbat": str(o_orbat) if o_orbat.is_file() else None,
-                    "country": o.get("country") or "CN"}
+                    "country": o.get("country") or "CN",
+                    "deployment": str(o_dep) if o_dep.is_file() else None}
             log("对手 %s 已就绪" % oid)
         meta = {"candidate": {"tree_sha256": cand_sha, "country": cand_country,
                               "exe": str(cand_exe)}}

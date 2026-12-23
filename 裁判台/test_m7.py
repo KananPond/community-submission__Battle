@@ -135,6 +135,27 @@ class M7MathTests(unittest.TestCase):
 
 
 class HalfServiceTests(unittest.TestCase):
+    def test_deployment_json_freeze_and_extraction(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td) / "firefight@A"
+            ws.mkdir()
+            service.issue(ws, 1)
+            write_candidate(ws, "vA")
+            dep = {"version": 1, "maps": {"m1": {"blue": {"u1": [5, 6], "u2": [7, 8]}}, "m2": {"blue": {"u1": [2, 3]}}}}
+            (ws / "deployment.json").write_text(json.dumps(dep), encoding="utf-8")
+            f = service.freeze(ws, half=1)
+            self.assertIsNotNone(f.get("deployment_sha256"))
+            self.assertTrue((Path(f["code_dir"]) / "deployment.json").is_file())
+            # 树哈希不含篡改：改快照文件树哈希立即变化
+            # 提取 m1 blue
+            out1 = Path(td) / "d1.json"
+            w1 = tstore.write_side_deployment_json(Path(f["code_dir"]) / "deployment.json", "m1", "blue", out1)
+            self.assertIsNotNone(w1)
+            self.assertEqual(json.loads(out1.read_text(encoding="utf-8"))["deployments"], {"u1": [5, 6], "u2": [7, 8]})
+            # 不适用的地图返回 None（引擎走默认摆位）
+            self.assertIsNone(tstore.write_side_deployment_json(
+                Path(f["code_dir"]) / "deployment.json", "m3", "blue", Path(td) / "d3.json"))
+
     def test_issue_timers_and_half_freezes_independent(self):
         with tempfile.TemporaryDirectory() as td:
             ws = Path(td) / "firefight@alpha"

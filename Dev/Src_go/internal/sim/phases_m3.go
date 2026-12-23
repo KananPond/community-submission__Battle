@@ -965,16 +965,23 @@ func endOfTurn(e *Engine) {
 	e.Rejections = map[string][]protocol.Rejection{protocol.SideBlue: {}, protocol.SideRed: {}}
 }
 
-// trackSurveillance 持续监视计分（R-7.4）：未受干扰的无人机覆盖敌方进场区连续若干回合。
+// trackSurveillance 持续监视计分（R-7.4）：未受干扰的无人机覆盖敌方初始区域连续若干回合。
 func trackSurveillance(e *Engine) {
 	for _, side := range []string{protocol.SideBlue, protocol.SideRed} {
 		zone := enemyEntryRows(e, side)
+		poly := zonePolygonOf(e.Map, other(side))
 		covering := false
 		for _, u := range e.Units {
 			if !u.IsUav || u.Destroyed || u.Side != side || u.Jammed {
 				continue
 			}
-			if u.Pos[1] >= zone[0] && u.Pos[1] <= zone[1] {
+			inZone := false
+			if len(poly) >= 3 {
+				inZone = PointInZone(u.Pos[0], u.Pos[1], poly)
+			} else {
+				inZone = u.Pos[1] >= zone[0] && u.Pos[1] <= zone[1]
+			}
+			if inZone {
 				covering = true
 				break
 			}
@@ -1127,8 +1134,9 @@ func checkVictory(e *Engine) {
 			triggered[side] = append(triggered[side], "V3")
 		}
 
-		// V4 城镇夺控：全部核心目标独占若干回合
-		if e.Stats.CoreHold[side] >= Scoring.Victory.CoreHoldTurns {
+		// V4 城镇夺控：全部核心目标独占若干回合（仅争夺剧本启用；攻守/反击/突破局由想定 win_condition 判胜负）
+		isContested := e.ScenarioMode == "" || e.ScenarioMode == ModeContested
+		if isContested && e.Stats.CoreHold[side] >= Scoring.Victory.CoreHoldTurns {
 			triggered[side] = append(triggered[side], "V4")
 		}
 

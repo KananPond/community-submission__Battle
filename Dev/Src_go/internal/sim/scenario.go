@@ -94,6 +94,10 @@ type ScenarioConfig struct {
 	RedOrbat  any
 	// AirControl 是制空归属（R-4.5）：contested / blue / red。
 	AirControl string
+	// BlueDeployment / RedDeployment 是赛前自选部署文件（deployment.json）解析后的映射（可选）。
+	// key 可以是场景单位 ID（b-.../r-...）或去前缀的 ORBAT 单位 ID；值必须落在本方初始区域内。
+	BlueDeployment Deployment
+	RedDeployment  Deployment
 	// Fighters / Acm / Radars 是缺省值；地图文件里的 `config` 可以覆盖。
 	Fighters int
 	Acm      int
@@ -254,11 +258,11 @@ func CreateScenario(cfg ScenarioConfig) (*Scenario, error) {
 	cfg.BlueOrbat = blueCanon
 	cfg.RedOrbat = redCanon
 
-	blue, err := buildSide(cat, m, protocol.SideBlue, blueComp, "b")
+	blue, err := buildSide(cat, m, protocol.SideBlue, blueComp, "b", cfg.BlueDeployment)
 	if err != nil {
 		return nil, err
 	}
-	red, err := buildSide(cat, m, protocol.SideRed, redComp, "r")
+	red, err := buildSide(cat, m, protocol.SideRed, redComp, "r", cfg.RedDeployment)
 	if err != nil {
 		return nil, err
 	}
@@ -304,6 +308,11 @@ func CreateScenario(cfg ScenarioConfig) (*Scenario, error) {
 	}
 
 	eng := NewEngine(m, blue, red, cfg.Seed, engineCfg)
+	if m.Scenario != nil {
+		eng.ScenarioMode = m.Scenario.Mode
+		wc := m.Scenario.WinCondition
+		eng.ScenarioWin = &wc
+	}
 	// NewEngine 会深拷单位；对外返回引擎内实际对象，避免拿到未写入 K 等运行参数的副本。
 	blueInEngine := make([]*Unit, 0, len(blue))
 	redInEngine := make([]*Unit, 0, len(red))
@@ -398,11 +407,12 @@ func keysOf(m map[string]int) []string {
 	return out
 }
 
-// buildSide 按编译后的 ORBAT 造一侧单位，并完成进场区确定性摆位。
-func buildSide(cat *data.Catalog, m *Map, side string, comp *orbat.Compiled, prefix string) ([]*Unit, error) {
+// buildSide 按编译后的 ORBAT 造一侧单位，并完成初始区域/进场区摆位（支持赛前 deployment.json）。
+func buildSide(cat *data.Catalog, m *Map, side string, comp *orbat.Compiled, prefix string, deploy Deployment) ([]*Unit, error) {
 	units := make([]*Unit, 0, len(comp.Units))
 	used := map[string]int{}
 	seenIDs := map[string]bool{}
+	ctx := newZonePlacementContext(m, side)
 
 	for _, e := range comp.Units {
 		id := e.ID
@@ -441,9 +451,55 @@ func buildSide(cat *data.Catalog, m *Map, side string, comp *orbat.Compiled, pre
 		if side == protocol.SideRed {
 			u.Facing = 180
 		}
-		u.Pos = placeUnit(m, u, side, depthFor(e), len(units), len(comp.Units), used)
-		used[u.Pos.Key()]++
+		if ctx == nil && len(deploy) == 0 {
+			u.Pos = placeUnit(m, u, side, depthFor(e), len(units), len(comp.Units), used)
+			used[u.Pos.Key()]++
+		}
 		units = append(units, u)
+	}
+
+	if ctx != nil || len(deploy) > 0 {
+		if ctx == nil {
+			return nil, fmt.Errorf("第 %s 方地图没有想定初始区域多边形，无法使用赛前部署文件", side)
+		}
+		specified, err := resolveDeploymentTargets(units, side, prefix, deploy)
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]string, 0, len(specified))
+		for id := range specified {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		byID := map[string]*Unit{}
+		for _, u := range units {
+			byID[u.ID] = u
+		}
+		// 指定部署的单位先落位，逐格校验堆叠
+		for _, id := range ids {
+			u := byID[id]
+			pos := specified[id]
+			if err := validateZoneTarget(m, side, u, pos, ctx); err != nil {
+				return nil, err
+			}
+			if used[pos.Key()] >= protocol.StackLimit {
+				return nil, fmt.Errorf("%s 方部署格 [%d,%d] 堆叠超过每方上限 %d", side, pos[0], pos[1], protocol.StackLimit)
+			}
+			u.Pos = pos
+			used[u.Pos.Key()]++
+		}
+		// 未指定的单位按兵种深度在初始区域内兜底摆位
+		for i, e := range comp.Units {
+			u := units[i]
+			if _, ok := specified[u.ID]; !ok {
+				u.Pos = placeInZone(m, u, ctx, depthFor(e), i, len(comp.Units), used)
+				used[u.Pos.Key()]++
+			}
+		}
+		// 初始朝向面向敌方初始区域质心（贴合想定进攻方向）
+		for _, u := range units {
+			u.Facing = int(math.Round(Bearing(u.Pos, ctx.enemyCent))) % 360
+		}
 	}
 	return units, nil
 }

@@ -528,7 +528,16 @@ func Adjudicate(e *Engine) Verdict {
 		return v
 	}
 
-	// ② 妥协胜利 C1 / C2
+	// ② 非争夺剧本：按想定 win_condition（目标控制阈值）判定胜负；V 类即时胜利已在 ① 处理
+	if e.ScenarioMode != "" && e.ScenarioMode != ModeContested && e.ScenarioWin != nil && e.ScenarioWin.Type == "objective_threshold" {
+		winner, code, label := EvaluateScenarioWin(e, e.ScenarioWin)
+		v.Winner = winner
+		v.Verdict = code
+		v.Grade = Grade{Code: code, Label: label}
+		return v
+	}
+
+	// ③ 妥协胜利 C1 / C2
 	c1 := map[string]bool{protocol.SideBlue: CheckC1(e, protocol.SideBlue), protocol.SideRed: CheckC1(e, protocol.SideRed)}
 	c2 := map[string]bool{protocol.SideBlue: CheckC2(e, protocol.SideBlue), protocol.SideRed: CheckC2(e, protocol.SideRed)}
 	claim := func(side string) bool { return c1[side] || c2[side] }

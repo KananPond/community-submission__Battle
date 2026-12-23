@@ -221,6 +221,18 @@ def find_orbat_file(ws: Path, src_dir: Path | None = None) -> Path | None:
     return None
 
 
+def find_deployment_file(ws: Path, src_dir: Path | None = None) -> Path | None:
+    """赛前自选初始部署 deployment.json（放在源码目录或包根目录）。"""
+    pkg = pkg_dir(ws)
+    src_dir = src_dir or main_source_dir(ws)[0]
+    cands = ([src_dir / "deployment.json"] if src_dir else []) + [
+        pkg / "deployment.json", Path(ws) / "deployment.json", pkg / "submission" / "deployment.json"]
+    for c in cands:
+        if c and c.is_file():
+            return c
+    return None
+
+
 def orbat_country(orbat_path: Path | None, default: str = "CN") -> str:
     if orbat_path and Path(orbat_path).is_file():
         try:
@@ -306,7 +318,26 @@ def prompt_text(ws: Path, half: int = 1) -> str:
         "3. 上半场比赛前，裁判会执行收卷封存：冻结后 `bot`/`submission` 的后续改动不再计入上半场成绩。\n"
         "4. **上半场排名将决定你在下半场本地对战平台能拿到的自测积分（名次越靠前积分越多）**。全力打好上半场。\n"
         "5. 上半场结束后，你会拿到上半场排名（S 小系列场均分榜），并在下半场获得优化时间与一笔按排名分配的自测积分；"
-        "下半场你可以在本地对战平台自选「上半场其他模型的 bot」作为对手、指定单局回合数进行自测。\n"
+        "下半场你可以在本地对战平台自选「上半场其他模型的 bot」作为对手、指定单局回合数进行自测。\n\n"
+        "## 推演想定与初始区域自选部署（赛前交 deployment.json）\n"
+        "每张地图都绑定了一份参考真实冷战作战计划与真实地理制定的**推演想定**（地图 JSON 的 `scenario` 字段，"
+        "并在 SVG 地图上画出了蓝/红初始区域多边形），剧本分四类：\n"
+        "- `contested` 争夺剧本：双方相向争夺要点，目标初始中立，沿用 R-7.2 胜负判定。\n"
+        "- `attack_defense` 攻守剧本、`counterattack` 反击剧本、`breakthrough` 突破-阻截剧本："
+        "有明确攻方与守方/阻截方，目标初始归属与胜负按想定的 `win_condition` 判定（例如攻方终局须控制核心目标且控制 ≥4 个目标，"
+        "否则判守方胜；V5 全歼等仍可即时获胜）。想定的 `task_brief.blue` / `task_brief.red` 是双方任务简报。\n\n"
+        "**初始区域是画在地图上的多边形，由你在赛前通过 `deployment.json` 自选每个单位的初始位置**：\n"
+        "1. 用 `arena scenario` 查看某张图的想定、初始区域多边形与本方单位 ID 列表（用 `--orbat-blue` 传入你的编制）：\n"
+        "   `cd arena && go run ./cmd/arena scenario --map c01-burghaun --map-dir Maps`（`-o arena.exe ./cmd/arena` 编译后直接用亦可）。\n"
+        "2. 在源码目录或包根目录放置 `deployment.json`（格式见 `deployment.example.json`）：\n"
+        "   单方格式 `{\"version\":1,\"map_id\":\"c01-burghaun\",\"deployments\":{\"<单位ID>\":[col,row]}}`；\n"
+        "   多地图用 `{\"version\":1,\"maps\":{\"c01-burghaun\":{\"blue\":{\"u1\":[c,r]}},\"c02-langenschwarz\":{...}}}}`。\n"
+        "   **提示**：key 优先写你 `orbat.json` 里的**不带 b-/r- 前缀的单位 id**（也可用 `arena scenario` 输出的场景 `id`），"
+        "并放进单个 `\"deployments\"` 块——这样换边局你的 bot 换到另一方时同一套相对部署也能套用。\n"
+        "3. 引擎校验：每个指定格必须在**本方初始区域多边形内**、地形可通行（不能下水/进禁入建筑）、同格堆叠不超过 3。"
+        "**未列出的单位（或不交 deployment.json）由引擎在初始区域内按兵种深度自动摆位**，保证比赛一定能跑。\n"
+        "4. 赛前自检部署文件：把 `--deployment deployment.json`（或 `--deployment-blue`/`--deployment-red`）加给 `arena scenario`，"
+        "返回 `ok:true` 即合法，报错会写明哪个单位坐标越区或不可通行。\n"
         % label
     )
 
@@ -534,9 +565,21 @@ def issue(ws: Path, half: int = 1, briefing_extra: str = "") -> list:
         "# 选手包 workspace（M7 上下半场）\n\n"
         "- 直接修改 `bot/main.go`（可在同目录加 `.go` 文件），或把所有 `package main` 源码放到 `submission/`。\n"
         "- 可选自定义编制：`orbat.json`（放在源码目录或包根目录）。\n"
-        "- 规则见 `RULES.md`；本地引擎在 `arena/`（地图在 `arena/Maps/`）。\n"
+        "- **可选赛前自选部署**：`deployment.json`（放在源码目录或包根目录），把己方单位摆到想定初始区域多边形内的自选坐标；"
+        "不交则引擎在初始区域内自动摆位。先用 `arena scenario` 查区域与单位 ID，参考 `deployment.example.json`。\n"
+        "- 规则见 `RULES.md`；本地引擎在 `arena/`（地图与想定在 `arena/Maps/`）。\n"
         "- 一键自检并打一局：双击 `本地对局.cmd`，会生成 `replays/local.json` 与可打开的 `replays/local.html`。\n"
         "- 下半场本地对战平台在 `platform/`（见 `prompt-half2.md`）。\n", encoding="utf-8")
+    tstore.write_json_atomic(pkg / "deployment.example.json", {
+        "_comment": "示例文件（不会被自动读取）：复制为 deployment.json 后改坐标与单位 ID。也可用单方格式 {\"version\":1,\"map_id\":\"c01-burghaun\",\"deployments\":{\"<单位id>\":[c,r]}}。建议用 orbat.json 中不带 b-/r- 前缀的单位 id。",
+        "version": 1,
+        "maps": {
+            "c01-burghaun": {
+                "blue": {"<蓝方单位id1>": [22, 58], "<蓝方单位id2>": [26, 60]},
+                "red": {"<红方单位id1>": [118, 86]},
+            },
+        },
+    })
     (pkg / "本地对局.cmd").write_text(LOCAL_RUN_BAT, encoding="ascii", newline="\r\n")
     prompt_md = prompt_text(ws, h)
     if h == 1:
@@ -714,11 +757,25 @@ def freeze(ws: Path, half: int = 1) -> dict:
             orbat_dst = out / "orbat.json"
             shutil.copy2(orbat_src, orbat_dst)
             orbat_sha = tstore.sha256_file(orbat_dst)
+        # deployment.json（赛前自选部署）一并冻结进 code_dir，计入树哈希
+        dep_src = find_deployment_file(ws, src)
+        dep_dst = code_dir / "deployment.json"
+        if dep_src is not None and dep_src.resolve() != dep_dst.resolve():
+            shutil.copy2(dep_src, dep_dst)
+        dep_info = None
+        if dep_dst.is_file():
+            try:
+                json.loads(dep_dst.read_text(encoding="utf-8"))
+                dep_info = tstore.sha256_file(dep_dst)
+            except Exception as e:  # noqa: BLE001
+                info["deployment_error"] = "deployment.json 不是合法 JSON：%s" % e
+                info["accepted"] = False
         tsha = tstore.tree_digest(code_dir)
         info.update({
             "files": nfiles, "bytes": nbytes, "entry": entry,
             "source_rel": source_rel(ws), "sha256": tsha, "tree_sha256": tsha,
             "orbat_sha256": orbat_sha, "orbat_file": "orbat.json" if orbat_dst else None,
+            "deployment_sha256": dep_info, "deployment_file": "deployment.json" if dep_info else None,
             "country": country, "dir": str(out), "code_dir": str(code_dir),
         })
         meta_sha = tstore.write_json_atomic(out / "交卷记录.json", info)

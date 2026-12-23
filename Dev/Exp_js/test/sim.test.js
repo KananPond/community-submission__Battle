@@ -25,6 +25,7 @@ import {
 import { resolveDirectShot, domainOf, penetrationChance, armorFace } from '../src/sim/combat.js';
 import { resolveAirDefense } from '../src/sim/airwar.js';
 import { createScenario } from '../src/sim/scenario.js';
+import { pointInZone } from '../src/sim/scenarioSpec.js';
 import { runMatch, scoreSide, adjudicate, gradeOf, checkC1, checkC2 } from '../src/sim/match.js';
 import { SCHEDULE, DEVIATION, HEX_DIRS, UAV, AIR, EW, SCORING, INDIRECT } from '../src/sim/tuning.js';
 import { rollDeviation, displace, dirVector } from '../src/sim/intel.js';
@@ -1850,7 +1851,7 @@ test('端到端：三张不同地图都能跑起来（地形数据没有把引�
   }
 });
 
-test('想定：无人机开局不在图上，进 uav_stock；进场区 6 行；战机池与雷达取缺省值', () => {
+test('想定：无人机开局不在图上，进 uav_stock；初始区域由想定多边形给出；战机池与雷达取缺省值', () => {
   const { engine, uavStock } = createScenario({ mapId: 'c01-burghaun', blueCountry: 'US', redCountry: 'RU', seed: 3 });
   assert.equal(engine.units.some((u) => u.isUav), false, '开局图上没有无人机');
   assert.deepEqual(uavStock.blue, { us_mq9b: 1, us_rq20: 2 });
@@ -1859,11 +1860,12 @@ test('想定：无人机开局不在图上，进 uav_stock；进场区 6 行；�
   assert.equal(engine.air.blue.acm, AIR.defaultAcm);
   assert.equal(engine.radars.filter((r) => r.side === 'blue').length, 1);
 
-  // 进场区 6 行：蓝方单位全在 row 0..5，红方全在 row N-6..N-1
-  const rows = engine.map.grid.rows;
+  // 初始区域由地图推演想定的多边形决定（非南北固定 6 行）
+  const zones = engine.map.scenario?.initial_zones;
+  assert.ok(zones?.blue?.polygon?.length >= 3, 'c01 应带推演想定初始区域多边形');
   for (const u of engine.units) {
-    if (u.side === 'blue') assert.ok(u.pos[1] <= 5, `${u.id} 应在蓝方进场区，实际 row=${u.pos[1]}`);
-    else assert.ok(u.pos[1] >= rows - 6, `${u.id} 应在红方进场区，实际 row=${u.pos[1]}`);
+    assert.ok(pointInZone(u.pos[0], u.pos[1], zones[u.side].polygon),
+      `${u.id} 应在${u.side}想定初始区域内，实际 pos=${u.pos}`);
   }
   assert.equal(engine.map.grid.cols, 150, '网格规模从地图文件读，不是写死的 30');
 });

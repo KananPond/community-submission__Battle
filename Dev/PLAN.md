@@ -210,10 +210,17 @@ python platform/platform.py match --opponent all --turns 60 --games 2 --html   #
 python platform/platform.py serve --debug --port 0                             # 调试模式 WebUI（仅 127.0.0.1）
 ```
 
+5. **地图推演想定与赛前自选部署（Cold War scenarios + `deployment.json`）**：
+   - 全部 **20 张图**（`c01`–`c15` + `d01`–`d05`）均配一份参考真实冷战计划与真实经纬度/地貌制定的推演想定（`map.json` 的 `scenario` 字段），分四类：`contested` 争夺（6 图）、`attack_defense` 攻守（5 图）、`counterattack` 反击（4 图）、`breakthrough` 突破-阻截（5 图）。
+   - 想定规定 `initial_zones`（蓝/红初始区域多边形，画在地图 SVG 上并带进攻箭头与想定信息条）和战斗目标 `objectives`（替换原自动 7 点，仍满足四类配额与间距规则）及任务简报、真实冷战参考计划与地理方向。蓝红多边形锚定真实冷战方向不翻转，换边交换 bot 蓝红身份。
+   - **自选部署方式（赛前交 `deployment.json`）**：模型把己方单位映射到本方初始区域多边形内的 `[col,row]`（放在源码目录或包根目录，收卷随 `orbat.json` 一起冻结并计入树哈希）。引擎校验多边形归属、可通行与堆叠 ≤3；未指定单位在区域内自动兜底。支持单方、`blue/red` 合并、`maps` 多地图三种 JSON 外形。
+   - **多剧本胜负判定**：`contested` 沿用 R-7.2（初始目标全中立）；其余三类按想定 `win_condition`（`objective_threshold`，如攻方终局控制 ≥4 目标且含 `core` 否则守方胜）与 `initial_owner` 判胜负，非争夺局关闭 V4 提前触发、保留其他 V 类，输出 `SC-ATK`/`SC-DEF`/`SC-DRAW` 与 `blue/red/draw` 兼容 M7 的 S。Go 与 JS 双实现均已同步。
+   - **工具与回放**：`arena run` 支持 `--deployment` / `--deployment-blue` / `--deployment-red`；新增 `arena scenario` 查询想定/多边形/单位 ID 并校验 `deployment.json`。回放 `Scenario` 记录开局实际落位（`blue_deployment`/`red_deployment`），`arena replay --verify` 不依赖外部文件即可逐字节复核。Go/JS 均新增专项测试；裁判台/自测平台自动从冻结快照读取 `deployment.json` 按图按方传给 `arena run`。
+
 ### 验收测试
 
-- `python -X utf8 裁判台/test_m7.py -v`：8 项单元测试（计分公式与排名积分分配、Glicko/小系列、上下半场独立计时与收卷、全员收卷门控、单模型切片与一次全员跑的等价性与去重、三保险与文件篡改检测、下半场加权总分、自测积分扣费与中途停手/拒绝、WebUI API 与路径越权拦截、纯 CLI stdout JSON 契约）。
-- `python -X utf8 裁判台/test_m7_e2e.py`：真实 Go 引擎与 bot 编译 + 上下半场全流程 + 真实自测平台子进程 + `arena replay --verify` 回放复核 + 三保险校验。
+- `python -X utf8 裁判台/test_m7.py -v`：9 项单元测试（计分公式与排名积分分配、Glicko/小系列、上下半场独立计时与收卷、`deployment.json` 冻结与按图按方提取、全员收卷门控、单模型切片与一次全员跑的等价性与去重、三保险与文件篡改检测、下半场加权总分、自测积分扣费与中途停手/拒绝、WebUI API 与路径越权拦截、纯 CLI stdout JSON 契约）。
+- `python -X utf8 裁判台/test_m7_e2e.py`：真实 Go 引擎与 bot 编译 + 想定 `deployment.json` 校验与正式/自测首帧落位验证 + 上下半场全流程 + `arena replay --verify` 回放复核 + 三保险校验。
 - `py -3 -X utf8 裁判台/referee_desk.py --selftest`：真实 Tk GUI 实例化检查；`--smoke` 校验 3 页签。
 
 - **原 M7 数值标定任务（未在本轮改动数值）**：用基准 bot 自动对战标定 β、m、K_floor、预算 USD、单类上限、最低步兵比例与回合数。`arena run --result-json` + `arena rate` 与裁判台的正式/测试比赛页均可直接用于跑标定对局。

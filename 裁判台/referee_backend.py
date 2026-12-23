@@ -103,6 +103,8 @@ def run_official_leg(spec: dict, ctx: dict) -> dict:
             argv += ["--blue-level", spec["blue_level"]]
         if spec.get("blue_orbat"):
             argv += ["--orbat-blue", spec["blue_orbat"]]
+        if spec.get("blue_deployment"):
+            argv += ["--deployment-blue", spec["blue_deployment"]]
     else:
         argv += ["--blue-level", spec.get("blue_level") or "medium"]
     if spec.get("red_bot"):
@@ -111,6 +113,8 @@ def run_official_leg(spec: dict, ctx: dict) -> dict:
             argv += ["--red-level", spec["red_level"]]
         if spec.get("red_orbat"):
             argv += ["--orbat-red", spec["red_orbat"]]
+        if spec.get("red_deployment"):
+            argv += ["--deployment-red", spec["red_deployment"]]
     else:
         argv += ["--red-level", spec.get("red_level") or "medium"]
 
@@ -498,7 +502,9 @@ def contest_pipeline(picked, maps_count: int = 1, mode: str = "", scope: str = "
             exe = bot_builder(Path(info["snapshot_dir"]), info["tree_sha256"],
                               cache_root, service.ENGINE, go_exe)
             info_map[cid] = {"tree_sha256": info["tree_sha256"], "bot_exe": str(exe),
-                             "orbat": info["orbat"], "country": info["country"], "level": None}
+                             "orbat": info["orbat"], "country": info["country"], "level": None,
+                             "deployment": (str(Path(info["snapshot_dir"]) / "deployment.json")
+                                            if (Path(info["snapshot_dir"]) / "deployment.json").is_file() else None)}
 
         use_baselines = (len(all_model_ids) == 1) if include_baselines is None else bool(include_baselines)
         if len(all_model_ids) == 1 and not use_baselines:
@@ -558,7 +564,7 @@ def contest_pipeline(picked, maps_count: int = 1, mode: str = "", scope: str = "
 
         batch_id = time.strftime("%m%d-%H%M%S") + "-h%d-%s" % (half, uuid.uuid4().hex[:5])
         batch_dir = Path(record_base) / batch_id
-        for sub in ("matches", "replays", "logs", "scores"):
+        for sub in ("matches", "replays", "logs", "scores", "deployments"):
             (batch_dir / sub).mkdir(parents=True, exist_ok=True)
         tstore.write_json_atomic(batch_dir / "config.json", {
             "batch_id": batch_id, "half": half, "scope": scope, "targets": selected_ids,
@@ -591,6 +597,14 @@ def contest_pipeline(picked, maps_count: int = 1, mode: str = "", scope: str = "
                     "replay_json": str(batch_dir / "replays" / (safe + ".json"))}
             spec.update(_participant_arena_params(pid_blue, info_map, "blue"))
             spec.update(_participant_arena_params(pid_red, info_map, "red"))
+            # 赛前自选部署 deployment.json：按本图与本局蓝红方提取生成规范化单方文件传入 arena
+            for side_key, pid, field in (("blue", pid_blue, "blue_deployment"), ("red", pid_red, "red_deployment")):
+                src_dep = info_map[pid].get("deployment")
+                if src_dep:
+                    out_dep = batch_dir / "deployments" / f"{_safe_name(pid)}-{side_key}-{_safe_name(leg['map_id'])}-{leg['leg']}.json"
+                    written = tstore.write_side_deployment_json(src_dep, leg["map_id"], side_key, out_dep)
+                    if written is not None:
+                        spec[field] = str(written.resolve())
             ctx = dict(ctx_base, log_path=str(batch_dir / "logs" / (safe + ".log")),
                        game_timeout_seconds=float(m7.get("game_timeout_seconds") or 1800))
             out = run_fn(spec, ctx)

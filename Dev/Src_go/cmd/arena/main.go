@@ -48,6 +48,8 @@ func main() {
 		cmdReplay(os.Args[2:])
 	case "rate":
 		cmdRate(os.Args[2:])
+	case "scenario":
+		cmdScenario(os.Args[2:])
 	case "build", "plan":
 		fmt.Fprintf(os.Stderr, "%s 还没接（尚未到对应里程碑实现范围）\n", os.Args[1])
 		os.Exit(1)
@@ -78,6 +80,10 @@ func usage() {
           --red-level  <档>  内置红方基准档位 medium|strong（默认 medium）
           --record <json>   录制自包含回放 JSON（快照 + 事件 + 双方实际 Orders）
           --result-json <json> 输出本局机器可读结果（供 arena rate）
+          --deployment <json> 赛前部署文件（双方合并形，或 maps 字典按本图取）
+          --deployment-blue <json> / --deployment-red <json> 指定单方 deployment.json
+  scenario  查看地图推演想定（剧本类型、初始区域多边形、目标点、胜负规则）与单位 ID 列表；
+            也可加 --deployment/--deployment-blue/--deployment-red 校验 deployment.json 是否合法
   replay  回放与可视化（不做视频导出）
           --in <json>       回放 JSON 路径（必填）
           --html <html>     输出单文件 HTML viewer（默认同名 .html）
@@ -117,6 +123,9 @@ func cmdRun(args []string) {
 	resultJSONPath := fs.String("result-json", "", "输出本局机器可读结果 JSON（供 arena rate 使用）")
 	blueName := fs.String("blue-name", "", "蓝方参赛身份标签（默认：子进程文件名或 档位-国家）")
 	redName := fs.String("red-name", "", "红方参赛身份标签")
+	deploymentBoth := fs.String("deployment", "", "赛前部署 JSON（双方合并形或 maps 字典）")
+	deploymentBluePath := fs.String("deployment-blue", "", "蓝方 deployment.json 路径")
+	deploymentRedPath := fs.String("deployment-red", "", "红方 deployment.json 路径")
 	_ = fs.Parse(args)
 
 	blueOrbatDoc, err := loadOrbatFlag(*orbatBluePath)
@@ -128,14 +137,21 @@ func cmdRun(args []string) {
 		fatal(fmt.Errorf("读取红方 ORBAT 失败：%w", err))
 	}
 
+	blueDep, redDep, err := loadDeploymentFlags(*mapID, *deploymentBoth, *deploymentBluePath, *deploymentRedPath)
+	if err != nil {
+		fatal(err)
+	}
+
 	sc, err := sim.CreateScenario(sim.ScenarioConfig{
-		MapID:       *mapID,
-		MapDir:      *mapDir,
-		BlueCountry: up(*blue),
-		RedCountry:  up(*red),
-		Seed:        uint32(*seed),
-		BlueOrbat:   blueOrbatDoc,
-		RedOrbat:    redOrbatDoc,
+		MapID:          *mapID,
+		MapDir:         *mapDir,
+		BlueCountry:    up(*blue),
+		RedCountry:     up(*red),
+		Seed:           uint32(*seed),
+		BlueOrbat:      blueOrbatDoc,
+		RedOrbat:       redOrbatDoc,
+		BlueDeployment: blueDep,
+		RedDeployment:  redDep,
 	})
 	if err != nil {
 		fatal(err)

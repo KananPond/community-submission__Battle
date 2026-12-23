@@ -19,6 +19,10 @@ import { loadMap, inMap } from './map.js';
 import { compileOrbat } from './orbat.js';
 import { key, distance } from '../protocol/hex.js';
 import { AIR, DEPLOY } from './tuning.js';
+import {
+  zonePlacementContext, placeInZone, resolveDeploymentTargets,
+  validateZoneTarget, facingToward,
+} from './scenarioSpec.js';
 
 /** 三国各一套同档编成（R-6.4：一律外贸型号）。 */
 export const ROSTERS = Object.freeze({
@@ -158,6 +162,8 @@ export function createScenario({
   redCountry = 'RU',
   blueOrbat,
   redOrbat,
+  blueDeployment,
+  redDeployment,
   seed = 1,
   mapDir,
   airControl = 'contested',
@@ -173,8 +179,8 @@ export function createScenario({
   const blueCompiled = compileOrbat(blueOrbat ?? rosterOrbat(blueCountry), { catalog });
   const redCompiled = compileOrbat(redOrbat ?? rosterOrbat(redCountry), { catalog });
 
-  const blue = buildSide({ catalog, map, side: 'blue', prefix: 'b', orbat: blueCompiled });
-  const red = buildSide({ catalog, map, side: 'red', prefix: 'r', orbat: redCompiled });
+  const blue = buildSide({ catalog, map, side: 'blue', prefix: 'b', orbat: blueCompiled, deployment: blueDeployment });
+  const red = buildSide({ catalog, map, side: 'red', prefix: 'r', orbat: redCompiled, deployment: redDeployment });
 
   const uavStock = {
     blue: { ...blueCompiled.uavStock },
@@ -200,6 +206,10 @@ export function createScenario({
   };
 
   const engine = createEngine({ map, blue, red, seed, config: engineConfig });
+  if (map.scenario) {
+    engine.scenarioMode = map.scenario.mode ?? 'contested';
+    engine.scenarioWin = map.scenario.win_condition ?? null;
+  }
   return {
     engine,
     map,
@@ -226,11 +236,12 @@ function buildRadars({ mapCfg, radars, blueCountry, redCountry }) {
 }
 
 /** 造一侧的全部单位，并完成进场区摆位。 */
-export function buildSide({ catalog, map, side, country, prefix, orbat }) {
+export function buildSide({ catalog, map, side, country, prefix, orbat, deployment }) {
   const compiled = orbat ?? compileOrbat(rosterOrbat(country), { catalog });
   const units = [];
   const used = new Map(); // hexKey → 计数，做堆叠约束
   const seenIds = new Set();
+  const ctx = zonePlacementContext(map, side);
 
   const mapId = (raw) => (raw.startsWith(`${prefix}-`) ? raw : `${prefix}-${raw}`);
 
@@ -253,19 +264,42 @@ export function buildSide({ catalog, map, side, country, prefix, orbat }) {
         : {}),
       posture: 'combat',
       facing: side === 'blue' ? 0 : 180,
-    };
-    u.pos = placeUnit({
-      map,
-      u,
-      side,
       depth: depthFor(cat),
-      index: units.length,
-      total: compiled.units.length,
-      used,
-    });
-    const k = key(u.pos);
-    used.set(k, (used.get(k) ?? 0) + 1);
+    };
+    if (!ctx && !deployment) {
+      u.pos = placeUnit({ map, u, side, depth: depthFor(cat), index: units.length, total: compiled.units.length, used });
+      const k = key(u.pos);
+      used.set(k, (used.get(k) ?? 0) + 1);
+    }
     units.push(u);
+  }
+
+  if (ctx || (deployment && Object.keys(deployment).length > 0)) {
+    if (!ctx) throw new Error(`${side} 方地图没有想定初始区域多边形，无法使用赛前部署文件`);
+    const specified = resolveDeploymentTargets(units, side, prefix, deployment);
+    const byId = new Map(units.map((u) => [u.id, u]));
+    const ids = [...specified.keys()].sort();
+    for (const id of ids) {
+      const u = byId.get(id);
+      const pos = specified.get(id);
+      validateZoneTarget(map, side, u, pos, ctx);
+      if ((used.get(key(pos)) ?? 0) >= 3) throw new Error(`${side} 方部署格 [${pos}] 堆叠超限`);
+      u.pos = pos;
+      used.set(key(pos), (used.get(key(pos)) ?? 0) + 1);
+    }
+    for (let i = 0; i < compiled.units.length; i += 1) {
+      const u = units[i];
+      if (!specified.has(u.id)) {
+        u.pos = placeInZone(map, u, ctx, u.depth, i, compiled.units.length, used);
+        used.set(key(u.pos), (used.get(key(u.pos)) ?? 0) + 1);
+      }
+    }
+    for (const u of units) {
+      delete u.depth;
+      u.facing = facingToward(u.pos, ctx.enemyCent);
+    }
+  } else {
+    for (const u of units) delete u.depth;
   }
   return units;
 }

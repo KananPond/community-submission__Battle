@@ -127,6 +127,7 @@ export function createMap(raw) {
     density,
     elev,
     objectives: buildObjectives({ raw, grid, density, elev }),
+    scenario: raw.scenario ?? null,
     raw,
     warnings,
     code,
@@ -154,7 +155,13 @@ function buildObjectives({ raw, grid, density, elev }) {
     id: o.id,
     pos: o.hex ?? o.pos,
     kind: o.kind ?? null,
+    initialOwner: o.initial_owner ?? null,
   }));
+  if (raw.scenario?.initial_owners) {
+    for (const o of list) {
+      if (raw.scenario.initial_owners[o.id]) o.initialOwner = raw.scenario.initial_owners[o.id];
+    }
+  }
   if (list.length === 0) return list;
   if (list.every((o) => typeof o.kind === 'string')) return list;
 
