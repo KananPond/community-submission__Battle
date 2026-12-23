@@ -50,5 +50,28 @@
     "period": "batch",
     "tier_cuts": [0.1, 0.3, 0.6]
   },
-  "note": "规则为 v0.2 草案（Dev/Docs/RULES.md），未冻结、数值待标定；地图 20 张取自真实地理数据，正式副本在 Battle/Maps"
+  "m7": {
+    "format": "two-half",
+    "half1_limit_min": 120,
+    "half1_target_min": 90,
+    "half2_limit_min": 60,
+    "half2_target_min": 45,
+    "official_turns": 60,
+    "default_maps_count": 3,
+    "base_seed": 20261223,
+    "score_weights": { "w1": 0.8, "w2": 0.2 },
+    "single_contestant_baselines": ["baseline@medium", "baseline@strong"],
+    "selftest": {
+      "max_points": 2400,
+      "min_points": 1200,
+      "turns_per_point": 5,
+      "default_turns": 60,
+      "default_games": 2,
+      "max_turns": 300,
+      "max_games_per_opponent": 20,
+      "max_total_games_per_run": 60,
+      "game_timeout_seconds": 900
+    }
+  },
+  "note": "规则为 v0.2 草案（Dev/Docs/RULES.md），未冻结、数值待标定；地图 20 张取自真实地理数据，正式副本在 Battle/Maps。M7 上下半场赛制与自测积分参数见 m7 字段。"
 }
