@@ -14,7 +14,7 @@
 | M3 裁判与 bot 运行 | 🚧 进行中 | 规则草案机制（v0.11，含 v0.12 对空修正）已在 JS 与 Go 两侧落地；子进程 bot 已能跑（`internal/bots`），`internal/judge` 的判罚与复核未接 |
 | M4 编制与平衡 | ✅ 完成 | JS 与 Go 两侧均已完成 ORBAT 校验、混编接入与基准 bot×2；预算/单类上限等 TBD 数值仍留 M7 标定 |
 | M5 回放与可视化 | ✅ 完成（范围有调整） | `internal/replay`、确定性复核、`arena replay` 与独立单文件 HTML/SVG viewer 已完成；**视频导出按 2026-12-23 决议移出本期范围** |
-| M6 评分与天梯 | ⬜ 未开始 | `internal/rating` 仍为桩，Glicko-2 与 `arena rate` 均未实现 |
+| M6 评分与天梯 | ✅ 完成 | Go `internal/rating`（Glicko-2 + R-1.5 小系列 + 状态续算）与 `arena rate` 已实现，产出 JSON / SVG / 单文件 HTML 天梯图；M7 赛程生成未做 |
 | M7–M8 | ⬜ 未开始 | 赛事与数值标定 / 选手包与首场试跑 |
 
 **两条实现的定位**：`Exp_js/` 是**可执行的规则说明书**——改一行就见效，用来试错和标定；
@@ -106,11 +106,39 @@
   - 支持 URL 参数分享视图状态：`?frame=5&persp=blue&focus=1&select=<unit-id>&tab=detail`。
 - **演示产物（不入库）**：本地运行后可放在已 gitignore 的 `Dev/Src_go/workspace/replays/`。本轮回放演示 `m5-demo.json` / `m5-demo.html` 来自 40×40 对称图、双方 medium、seed=7 的 40 回合实录（含 139 次直射、4 次间瞄、16 次击毁），41 帧全部通过 `Verify`。
 
-## M6 评分与天梯
+## M6 评分与天梯（已完成）
 
 - `internal/rating`：Glicko-2 更新；天梯图数据（排序、RD、可选 S/A/B/C 分档）。
 - `cmd/arena rate`。
 - 验收：一组对局结果 → 产出天梯图。
+
+### 交付与验收结果（2026-12-23）
+
+- **Glicko-2 核心（`internal/rating/glicko2.go`）**：纯 Go 实现、零第三方依赖（尺度常数 173.7178）。测试对拍 Mark E. Glickman 官方论文 4 人完整向量：玩家 A 由 `1500 / RD 200 / σ 0.06` 更新后得到 `rating=1464.05067`、`RD=151.51652`、`σ=0.05999598`，其余 B/C/D 三人同样吻合；覆盖同分平局、无比赛 RD 增长与 `MaxRD` 封顶、非法参数/自我对局拒绝、批次内输入乱序结果逐位不变。
+- **本期用户确认的口径（已写入 [Docs/RULES.md](Docs/RULES.md) R-7.7 暂定实现说明）**：
+  - `--unit series`（默认）：按 `(map_id, 无序参赛身份对)` 汇总小系列；系列内部胜 `1` / 平 `0.5` / 负 `0`，先比累计胜利分，平分比两局总剩余战力，再平则系列平局；系列胜平负以 `1 / 0.5 / 0` 输入 Glicko。`--unit match` 直接按单局计。单局胜平负取规则终局 `Winner`（不拿 R-7.4 总分反推，兼容 V/C 非计分胜利）。组内局数不等于 2 时默认记 `Complete=false` 警告，`--strict-complete` 拒绝。
+  - `--period batch`（默认）：整批作为一个 rating period 同时更新，结果与输入顺序无关，未参赛者 RD 按 σ 增长且不超过 `MaxRD`；`--period sequential` 逐条更新且只更新当局两方（顺序敏感，其他玩家 RD 不变）。
+  - 默认参数：初始 `rating=1500`、`RD=350`、`σ=0.06`、`τ=0.5`、`MaxRD=350`；95% 置信区间 = `rating ± 1.96×RD`。
+  - 分档默认 `10% / 20% / 30% / 40%`：排序按评分降序（同分看 RD 升序、ID 升序），累计分位边界用 `ceil(cut×N)`，其余为 C；`--tiers off` 关闭，`--tier-cuts` 自定义三个递增累计分位。
+- **结果生产与输入**：
+  - `arena run` 新增 `--result-json <json>`、`--blue-name` / `--red-name` 稳定参赛身份；回放 `Scenario.BlueBot/RedBot` 也通过 `namedCommander` 写入同一稳定标签。子进程 bot 默认标签改为可执行文件名去扩展名（不再蓝红都叫 `blue-bot` / `red-bot`），内置 bot 默认 `档位-国家`。
+  - `arena rate` 的 `--in`（可重复，也接受位置参数）支持单局 JSON、`MatchRecord` 数组、`{matches:[...]}` / `{results:[...]}` 包装、JSONL、目录（非递归，自动跳过 `ratings.json` / `ladder.json`）以及 M5 回放 JSON。支持 `--state` 读取上一轮 `ratings.json` 续算（生涯 Games/Legs/W/D/L 累加）。
+- **输出四件套（`internal/rating.SaveEvaluation`）**：`ratings.json`（下一 period 续算状态与参数）、`ladder.json`（排序、RD、95% CI、Δ分、分档、战绩、小系列对账与警告）、`ladder.svg`（纯矢量点估计 + 95% CI 误差棒天梯图，无外部依赖）、`index.html`（内嵌 SVG 与数据的单文件交互报告，支持搜索、按档筛选、显示/隐藏分档、下载 JSON/SVG、展开小系列各局）。
+- **CLI 示例**：
+  ```bash
+  cd Dev/Src_go
+  # 用明确的参赛身份输出结果（同一名 bot 换边两局都保持同一个 label）
+  go run ./cmd/arena run --map m1 --blue-name botA --red-name botB --seed 101 --result-json results/r1.json
+  go run ./cmd/arena run --map m1 --blue-name botA --red-name botB --seed 102 --result-json results/r2.json
+
+  # 默认小系列 + 整批 period + S/A/B/C 分档 → JSON / SVG / HTML / 续算状态
+  go run ./cmd/arena rate --in results --out-dir ladder-out
+
+  # 严格按单局 + 顺序更新 + 关闭分档 + 自定义 τ
+  go run ./cmd/arena rate --in results --unit match --period sequential --tiers off --tau 0.6 --out-dir ladder-alt
+  ```
+- **端到端实测**：4 个参赛配置（alpha/beta/gamma/delta）在同一自定义图上做循环赛、每对换边两局共 **12 局真实引擎对局**。默认 series/batch 结果：`alpha 1799.63 [S]`、`delta 1599.88 [A]`、`gamma 1400.12 [B]`、`beta 1200.37 [C]`（RD 均约 `227.74`）；同时验证了 `match/sequential/tiers off`、第二轮 `--state` 续算（条目/局数翻倍）、直接读取回放 JSON 出榜、两个不同文件名子进程 bot 身份与本地 gitignore 产物。HTML 经脚本语法检查和无头 Edge 运行时 DOM 与截图验证（4 行榜单、SVG 图和 6 组小系列卡片全部渲染）。
+- **边界说明**：M6 按 PLAN 在 Go 交付层完成，**不负责 M7 的赛程生成/编排**；`arena rate` 只消费已有对局结果。`裁判台/` 的 Python 后端骨架仍是占位，本轮未把 Python `glicko2_update_period` / `series_outcome` 桩强行接入（后续裁判台后端接入时可直接调 `arena run --result-json` 与 `arena rate`）。
 
 ## M7 赛事与标定
 
@@ -138,4 +166,4 @@
 
 ## 建议顺序
 
-`M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8`。当前 M4、M5 已落地（M5 不含视频导出）；后续可先补 M3 `judge` 判罚链，或推进 M6 天梯与 M7 赛事/标定。
+`M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8`。当前 M4、M5（不含视频导出）、M6 已落地；下一步自然是 M7 赛事与标定（可直接用 `arena run --result-json` + `arena rate` 跑循环赛出天梯），或回头补 M3 `judge` 判罚链与 Python 裁判台后端对接。

@@ -4,7 +4,7 @@
 
 社区自建「AI 算法对抗大赛」的工程仓库：LLM 限时用 Go 研发 bot，bot 与 bot 在确定性营级战术兵棋中对战，赛后用 Glicko-2 出天梯图。
 
-> 当前状态：**M3 规则草案机制已落引擎**（Go 与 JS 双实现，规则 v0.12 草案，裁判链 `judge` 待接）；**M4 Go 编制与基准 bot、M5 回放与单文件 HTML 可视化已完成**（M5 本轮不含视频导出）。
+> 当前状态：**M3 规则草案机制已落引擎**（Go 与 JS 双实现，规则 v0.12 草案，裁判链 `judge` 待接）；**M4 编制与基准 bot、M5 回放与 HTML 可视化、M6 Glicko-2 天梯图已完成**（M5 本轮不含视频导出）。
 > 开发在 `Dev/`；`Battle/` 是正式发布区，只放已冻结的产物。
 
 ## 一句话说明
@@ -57,11 +57,15 @@ go test ./...                             # 全量测试（含 65 组 ORBAT JS �
 # 自定义编制、基准档位与回放（离线单文件 HTML viewer）
 go run ./cmd/arena run --orbat-blue my-blue.json --blue-level strong --turns 40 --record replay.json
 go run ./cmd/arena replay --in replay.json --html replay.html --verify
+
+# M6：输出单局结果并汇总 Glicko-2 天梯图（默认 R-1.5 小系列 + S/A/B/C 分位）
+go run ./cmd/arena run --blue-name botA --red-name botB --turns 40 --result-json results/r1.json
+go run ./cmd/arena rate --in results --out-dir ladder-out
 ```
 
 M3 规则草案机制已经跑通：协议 v2、目标指示、电战、无人机、战机池与制空检定、多路径胜负；同种子可逐字节复现。
-`orbat` 与 `replay` 已在 Go 层实现（回放含逐帧快照、事件与双方实际 Orders，支持免 bot 播放和确定性复核）；
-`judge` 判罚链与 `rating` / `rate` 天梯仍是桩，详见 [Dev/Src_go/README.md](Dev/Src_go/README.md) 与 [Dev/PLAN.md](Dev/PLAN.md)。
+`orbat`、`replay` 与 `rating`（含 `arena rate`、SVG/单文件 HTML 天梯图与 `ratings.json` 跨轮续算）已在 Go 层实现；
+`judge` 判罚链仍是桩，详见 [Dev/Src_go/README.md](Dev/Src_go/README.md) 与 [Dev/PLAN.md](Dev/PLAN.md)。
 
 ## 文档入口
 

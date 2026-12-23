@@ -2,8 +2,8 @@
 
 Go 工程，`Battle/` 冻结版的代码来源。
 
-**当前进度**：M2 模拟核心、M3 v0.12 规则草案机制、**M4 Go ORBAT 与两档基准 bot**、**M5 回放记录/确定性复核/单文件 HTML 可视化**已落地。
-规则仍为 v0.12 草案；`internal/judge` 判罚链与 `rate` 天梯入口未接，ORBAT 中预算/单类上限等 TBD 值待 M7 标定。M5 按本轮决议**不含视频导出**。
+**当前进度**：M2 模拟核心、M3 v0.12 规则草案机制、**M4 Go ORBAT 与两档基准 bot**、**M5 回放与单文件 HTML 可视化**、**M6 Glicko-2 天梯**已落地。
+规则仍为 v0.12 草案；`internal/judge` 判罚链未接，ORBAT 中预算/单类上限等 TBD 值待 M7 标定。M5 按决议**不含视频导出**，M6 不负责 M7 赛程生成。
 
 > 规则见 [../Docs/RULES.md](../Docs/RULES.md) · 设计见 [../Docs/DESIGN.md](../Docs/DESIGN.md) · 计划与验收口径见 [../PLAN.md](../PLAN.md)
 
@@ -18,7 +18,7 @@ go run ./cmd/arena check                       # 自检：装备目录 + 20 张�
 go run ./cmd/arena run                         # 打一局（c01，CN vs RU，12 回合）
 go run ./cmd/arena run --turns 60 --verbose    # 打满 3 阶段并打印交火/态势事件
 go run ./cmd/arena run --map c11-litol --blue US --red CN --seed 7
-go test ./...                                  # 全量测试（含 65 组 ORBAT 与 JS 对拍、回放重算）
+go test ./...                                  # 全量测试（含 65 组 ORBAT 对拍、回放重算、Glicko 官方向量）
 ```
 
 接自己的 bot（子进程，stdin/stdout 逐行 JSON）：
@@ -101,13 +101,54 @@ Go API（`firefight/internal/replay`）：
 - `Verify(f *File) VerifyResult`：先比对每帧 SHA-256 内容哈希抓文件篡改，再以内嵌地图与规范化 ORBAT 重建场景，用记录的 Orders 逐回合重算并比对快照、事件、回执和终局判定。播放回放本身不依赖 `Verify` 或原 bot 进程。
 - `RenderHTML(f)` / `SaveHTML(path, f)`：输出单文件 HTML viewer。
 
+### Glicko-2 天梯与结果汇总（M6）
+
+```bash
+# 1) 打对局并输出机器可读单局结果；同一 bot 的身份标签跨换边两局保持一致
+go run ./cmd/arena run --map m1 --blue-name botA --red-name botB --seed 101 --turns 40 --result-json results/r1.json
+go run ./cmd/arena run --map m1 --blue-name botA --red-name botB --seed 102 --turns 40 --result-json results/r2.json
+
+# 2) 汇总为 Glicko-2 天梯（默认 R-1.5 小系列 + 整批 period + S/A/B/C 分位）
+go run ./cmd/arena rate --in results --out-dir ladder-out
+
+# 严格单局、逐条顺序更新、关闭分档
+go run ./cmd/arena rate --in results --unit match --period sequential --tiers off --out-dir ladder-alt
+
+# 下一轮 rating period 续算（携带上一轮 ratings.json）
+go run ./cmd/arena rate --in results_period2 --state ladder-out/ratings.json --out-dir ladder-period2
+```
+
+`arena rate` 输入支持 `--in` 重复传路径（也支持逗号分隔或选项后的位置参数）：
+- 单个 `MatchRecord` JSON、`MatchRecord` JSON 数组、`{"matches":[...]}` / `{"results":[...]}` 包装；
+- `.jsonl`（每行一条结果）、目录（非递归扫描 `.json`/`.jsonl`，自动跳过 `ratings.json` 与 `ladder.json`）；
+- M5 回放 JSON（直接取其 `Outcome` 与 `Scenario.BlueBot/RedBot`；身份缺失或相同会提示改用 `--result-json --blue-name`）。
+
+输出目录下固定生成四个文件：
+- `ratings.json`：可持久化续算的 `StateFile`（参数 + 玩家 `Rating/RD/Volatility` 和生涯 `Games/Legs/W/D/L`）；
+- `ladder.json`：排序后的 `players`（rank、tier、rating、rating_before、rating_delta、RD、CI95 上下界、volatility、W/D/L、legs）与 `series`（小系列胜利分、总剩余、判定方法、逐局对账）、`warnings`；
+- `ladder.svg`：纯 Go 矢量天梯图（点估计圆点 + 95% CI 误差棒与端帽、分档色标、基准 1500 参考线），可独立嵌入报告或文档；
+- `index.html`：单文件交互天梯报告（内嵌 SVG 与数据，零外部依赖；支持名称搜索、档位筛选、显示/隐藏分档、下载 JSON/SVG、展开小系列各局）。
+
+本期确认并写入 `RULES.md` R-7.7 的暂定口径：
+- 默认 `--unit series`：按 `(map_id, 无序参赛对)` 汇总；小系列内部胜 `1` / 平 `0.5` / 负 `0`，先比累计胜利分，平分比总剩余战力，再平则系列平；系列结果按 `1 / 0.5 / 0` 输入 Glicko。`--unit match` 切单局。单局 Glicko 胜平负依据终局 `Winner`（兼容 V/C 非计分胜利），不由总分差反推。组内不是恰好两局默认警告，`--strict-complete` 报错。
+- 默认 `--period batch`：整批一个 rating period 同时更新，结果与输入顺序无关，批次未参赛者 RD 按 σ 增长并受 `max_rd` 限制；`--period sequential` 逐条更新、只更新当局两方，结果依赖输入顺序。
+- 默认参数：`rating=1500`、`RD=350`、`σ=0.06`、`τ=0.5`、`max_rd=350`（对应 flag `--rating --rd --vol --tau --max-rd`），CI 取 `rating ± 1.96×RD`。
+- 默认分档 `S/A/B/C = 10% / 20% / 30% / 40%`：排序为 rating 降序、同分 RD 升序、再同 ID 升序；边界累计人数取 `ceil(0.1N)`、`ceil(0.3N)`、`ceil(0.6N)`，其余为 C。`--tiers off` 或 `--tier-cuts` 可调。
+
+参赛身份默认规则：显式 `--blue-name/--red-name` 优先；子进程 bot 默认取可执行文件名去扩展名；内置基准 bot 默认 `档位-国家`。不同文件名的子进程 exe 即使来自同一份代码，也会默认视为两个参赛身份。
+
+`internal/rating` Go API：
+- `UpdatePeriod(players, games, cfg)` / `UpdateSequential(...)`：纯 Glicko-2 更新（不修改输入 map）；
+- `BuildSeries(records)` / `Evaluate(records, prior, opts, cfg)`：R-1.5 小系列与完整一轮评估；
+- `LoadMatchRecords(paths)` / `LoadStateFile(path)` / `SaveMatchRecord(path, rec)` / `SaveEvaluation(dir, ev)` / `RenderSVG` / `RenderHTML`。
+
 无第三方 Go 依赖，Go ≥ 1.21 即可。
 
 ## 目录
 
 | 路径 | 内容 | 状态 |
 |---|---|---|
-| `cmd/arena/` | 命令行入口：`run` / `replay` / `check` / `list` / `data` | 已实现 |
+| `cmd/arena/` | 命令行入口：`run` / `replay` / `rate` / `check` / `list` / `data` | 已实现 |
 | `internal/sim/` | 确定性模拟核心、ORBAT 场景装配、混编 `K`、`MatchInput.AfterTurn` 对局挂钩 | **已实现** |
 | `internal/protocol/` | 引擎 ↔ bot 的 stdin/stdout JSON 协议与字段校验 | **已实现** |
 | `internal/data/` | 装备目录（平台 / 班组 / 武器三层，逐条带置信度与出处） | **已实现** |
@@ -115,7 +156,7 @@ Go API（`firefight/internal/replay`）：
 | `internal/orbat/` | ORBAT 解析、编译、限额/编组/强制要素校验、混编乘数；65 组与 JS 对拍用例 | **已实现** |
 | `internal/replay/` | 自包含回放录制/存取、防篡改哈希与 Orders 重算复核、单文件 HTML/SVG viewer | **已实现（不含视频导出）** |
 | `internal/judge/` | 跑 bot 进程判罚、超时/崩溃裁决、用时统计与仲裁 | 待接（进程适配器在 `bots`，重算复核可复用 `replay.Verify`） |
-| `internal/rating/` | Glicko-2 天梯评分（包实现与 `rate` CLI 均未做） | 桩 |
+| `internal/rating/` | Glicko-2（官方算例对拍）、R-1.5 小系列、状态续算、天梯 JSON/SVG/单文件 HTML | **已实现** |
 | `workspace/` | 选手包（规则链接、模板 bot、调试图、交卷目录） | 模板 bot 可用 |
 | `tournament/` | 赛程与配置 | 配置就绪 |
 

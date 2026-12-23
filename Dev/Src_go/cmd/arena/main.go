@@ -7,6 +7,7 @@
 //	arena list    列出可用地图
 //	arena data    打印装备目录规模
 //	arena replay  读取回放、确定性复核并生成单文件 HTML viewer
+//	arena rate    从一组对局结果计算 Glicko-2 天梯图
 //
 // 目前只接进程内参考 bot；子进程 bot 见 --bot-blue/--bot-red（传可执行文件路径）。
 package main
@@ -24,6 +25,7 @@ import (
 	"firefight/internal/data"
 	"firefight/internal/orbat"
 	"firefight/internal/protocol"
+	"firefight/internal/rating"
 	"firefight/internal/replay"
 	"firefight/internal/sim"
 )
@@ -44,7 +46,9 @@ func main() {
 		cmdData()
 	case "replay":
 		cmdReplay(os.Args[2:])
-	case "build", "plan", "rate":
+	case "rate":
+		cmdRate(os.Args[2:])
+	case "build", "plan":
 		fmt.Fprintf(os.Stderr, "%s 还没接（尚未到对应里程碑实现范围）\n", os.Args[1])
 		os.Exit(1)
 	default:
@@ -54,7 +58,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `用法: arena <run|replay|check|list|data> [选项]
+	fmt.Fprintln(os.Stderr, `用法: arena <run|replay|rate|check|list|data> [选项]
 
   run     打一局
           --map <id>        地图 id（默认 c01-burghaun）
@@ -66,16 +70,29 @@ func usage() {
           --verbose         逐条打印交火事件
           --bot-blue <exe>  蓝方用子进程 bot
           --bot-red  <exe>  红方用子进程 bot
+          --blue-name <id>  蓝方参赛身份标签（用于结果 JSON / 回放元数据）
+          --red-name <id>   红方参赛身份标签
           --orbat-blue <json> 蓝方自定义 orbat.json（未给则用 --blue 国家编成）
           --orbat-red  <json> 红方自定义 orbat.json（未给则用 --red 国家编成）
           --blue-level <档>  内置蓝方基准档位 medium|strong（默认 medium）
           --red-level  <档>  内置红方基准档位 medium|strong（默认 medium）
           --record <json>   录制自包含回放 JSON（快照 + 事件 + 双方实际 Orders）
+          --result-json <json> 输出本局机器可读结果（供 arena rate）
   replay  回放与可视化（不做视频导出）
           --in <json>       回放 JSON 路径（必填）
           --html <html>     输出单文件 HTML viewer（默认同名 .html）
           --verify          用记录的 Orders 确定性重算并逐帧复核
           --no-html         只做加载/复核，不生成 HTML
+  rate    Glicko-2 评分与天梯图（R-7.7 / R-1.5）
+          --in <路径>       结果 JSON/JSONL/目录/回放，可重复；也可放位置参数
+          --out-dir <目录>  输出目录（默认 ladder-out）
+          --state <json>    上一轮 ratings.json（多 rating period 续算）
+          --unit <对象>     series（小系列，默认）| match（单局）
+          --period <周期>   batch（整批统一，默认）| sequential（逐条）
+          --tiers <模式>    quantile（默认）| off
+          --tier-cuts <列表> S/A/B 结束累计分位（默认 0.1,0.3,0.6）
+          --strict-complete 小系列不是 2 局时报错
+          --tau <n>         Glicko-2 系统常数（默认 0.5）
   check   自检
   list    列出地图
   data    打印装备目录规模`)
@@ -97,6 +114,9 @@ func cmdRun(args []string) {
 	blueLevel := fs.String("blue-level", "medium", "内置蓝方基准档位 medium|strong")
 	redLevel := fs.String("red-level", "medium", "内置红方基准档位 medium|strong")
 	recordPath := fs.String("record", "", "录制自包含回放 JSON 到指定路径")
+	resultJSONPath := fs.String("result-json", "", "输出本局机器可读结果 JSON（供 arena rate 使用）")
+	blueName := fs.String("blue-name", "", "蓝方参赛身份标签（默认：子进程文件名或 档位-国家）")
+	redName := fs.String("red-name", "", "红方参赛身份标签")
 	_ = fs.Parse(args)
 
 	blueOrbatDoc, err := loadOrbatFlag(*orbatBluePath)
@@ -132,14 +152,21 @@ func cmdRun(args []string) {
 	}
 	fmt.Println()
 
-	blueCmd, err := makeCommander(protocol.SideBlue, *botBlue, *blueLevel)
+	blueLabel := participantLabel(*blueName, *botBlue, *blueLevel, up(*blue))
+	redLabel := participantLabel(*redName, *botRed, *redLevel, up(*red))
+	if *resultJSONPath != "" && blueLabel == redLabel {
+		fatal(fmt.Errorf("蓝红参赛身份相同（%s），无法进入天梯；请用 --blue-name/--red-name 区分", blueLabel))
+	}
+	blueRaw, err := makeCommander(protocol.SideBlue, *botBlue, *blueLevel, blueLabel)
 	if err != nil {
 		fatal(err)
 	}
-	redCmd, err := makeCommander(protocol.SideRed, *botRed, *redLevel)
+	redRaw, err := makeCommander(protocol.SideRed, *botRed, *redLevel, redLabel)
 	if err != nil {
 		fatal(err)
 	}
+	blueCmd := namedCommander{Commander: blueRaw, name: blueLabel}
+	redCmd := namedCommander{Commander: redRaw, name: redLabel}
 	defer func() { _ = blueCmd.Close() }()
 	defer func() { _ = redCmd.Close() }()
 
@@ -178,6 +205,20 @@ func cmdRun(args []string) {
 	}
 	if err != nil {
 		fatal(err)
+	}
+	if *resultJSONPath != "" {
+		mr := rating.MatchRecord{
+			Version: 1, MapID: sc.Map.ID, MapName: sc.Map.Name, Seed: uint32(*seed),
+			Blue: blueLabel, Red: redLabel, Winner: res.Winner, Verdict: res.Verdict,
+			GradeCode: res.Grade.Code, GradeLabel: res.Grade.Label,
+			Remaining: rating.FloatPair{Blue: res.Remaining.Blue, Red: res.Remaining.Red},
+			Totals:    rating.FloatPair{Blue: res.Totals.Blue, Red: res.Totals.Red},
+			Turns:     res.Turns, Finished: res.Finished, Replay: *recordPath,
+		}
+		if err := rating.SaveMatchRecord(*resultJSONPath, mr); err != nil {
+			fatal(err)
+		}
+		fmt.Printf("结果 JSON 已写入 %s（蓝参赛=%s 红参赛=%s）\n", *resultJSONPath, blueLabel, redLabel)
 	}
 	elapsed := time.Since(start)
 
@@ -472,7 +513,34 @@ func loadOrbatFlag(path string) (any, error) {
 	return orbat.LoadDoc(path)
 }
 
-func makeCommander(side, exe, level string) (sim.Commander, error) {
+// namedCommander 在不改变 bot 行为的前提下覆盖 Name()（用于回放元数据的稳定参赛身份）。
+type namedCommander struct {
+	sim.Commander
+	name string
+}
+
+func (n namedCommander) Name() string { return n.name }
+
+func participantLabel(explicit, exe, level, country string) string {
+	if strings.TrimSpace(explicit) != "" {
+		return strings.TrimSpace(explicit)
+	}
+	if exe != "" {
+		base := filepath.Base(exe)
+		if ext := filepath.Ext(base); ext != "" {
+			base = strings.TrimSuffix(base, ext)
+		}
+		if base != "" && base != "." {
+			return base
+		}
+	}
+	if level == "" || level == "simple" {
+		level = "medium"
+	}
+	return level + "-" + strings.ToUpper(country)
+}
+
+func makeCommander(side, exe, level string, names ...string) (sim.Commander, error) {
 	if exe == "" {
 		if level == "simple" {
 			level = "medium"
@@ -483,8 +551,12 @@ func makeCommander(side, exe, level string) (sim.Commander, error) {
 	if err != nil {
 		return nil, err
 	}
+	name := participantLabel("", exe, level, side)
+	if len(names) > 0 && strings.TrimSpace(names[0]) != "" {
+		name = names[0]
+	}
 	return bots.NewProcess(bots.ProcessOptions{
-		Name: side + "-bot", Command: abs, Timeout: 8 * time.Second,
+		Name: name, Command: abs, Timeout: 8 * time.Second,
 	})
 }
 
