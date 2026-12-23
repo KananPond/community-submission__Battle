@@ -21,6 +21,7 @@ import { validateOrders } from '../protocol/orders.js';
 import { STACK_LIMIT } from '../protocol/version.js';
 import { makeRng, seedFrom } from './rng.js';
 import { bearing, hasLos, findPath, inMap, inSector } from './map.js';
+import { computeMixed } from './orbat.js';
 import {
   AIR,
   C2,
@@ -86,7 +87,7 @@ const NO_C2_DELAY = new Set(['indirect_fire', 'air_strike', 'strike_radar']);
  * @param {object[]} p.blue 蓝方单位（见 scenario.js 的 buildSide）
  * @param {object[]} p.red 红方单位
  * @param {number|string} [p.seed]
- * @param {object} [p.config] 想定 config：`air_control` / `air` / `radars` / `uavStock` / `uavCatalog` / `catalog`
+ * @param {object} [p.config] 想定 config：`air_control` / `air` / `radars` / `uavStock` / `uavCatalog` / `mixed` / `catalog`
  */
 export function createEngine({ map, blue, red, seed = 1, config = {} }) {
   const rng = makeRng(typeof seed === 'string' ? seedFrom(seed) : seed);
@@ -142,6 +143,8 @@ export function createEngine({ map, blue, red, seed = 1, config = {} }) {
     /** 放飞时要把型号还原成 catalog 条目，否则算不出域 / 传感器 / 机动 */
     uavCatalog: { ...(config.uavCatalog ?? {}) },
     catalog: config.catalog ?? null,
+    /** R-6.3 每方混编信息：initialize 时由 applyMixedMultiplier 填入 {F,R,M,K} */
+    mixed: { blue: null, red: null },
 
     /** 本回合累积的回执；回合末搬到 frameRejections，下一帧 State 下发 */
     rejections: { blue: [], red: [] },
@@ -2273,21 +2276,34 @@ function round(v) {
 /**
  * 混编乘数 K（R-6.3）。只作用于软因素，这里落到「命中率 ×K」与「C2 延迟 +1」两处。
  * 注意是**每方各算一份**——混编是编制决策，不跨阵营传染。
+ *
+ * 场景层会用 ORBAT 校验得到的 `mixed` 传入（来源国数包含无人机库存）；
+ * 直接 createEngine 的调用方没传时按单位目录的 country 现算。
  */
 function applyMixedMultiplier(engine) {
   for (const side of ['blue', 'red']) {
     const list = engine.units.filter((u) => u.side === side);
-    if (list.length === 0) continue;
-    const F = new Set(list.map((u) => u.cat?.country).filter(Boolean)).size;
-    if (F <= 1) {
-      for (const u of list) u.k = 1;
+    if (list.length === 0) {
+      engine.mixed[side] = computeMixed({ F: 0, R: 0 });
       continue;
     }
-    const supportish = list.filter((u) => ['support', 'hq'].includes(u.cat?.class)).length;
-    const R = supportish / list.length;
-    const M = (F - 1) * (1 + 2 * R);
-    const K = Math.max(0.6, 1 - 0.08 * M);
-    for (const u of list) u.k = K;
+    const preset = engine.config?.mixed?.[side];
+    let info;
+    if (preset && Number.isFinite(preset.K)) {
+      info = {
+        F: Number.isFinite(preset.F) ? preset.F : 1,
+        R: Number.isFinite(preset.R) ? preset.R : 0,
+        M: Number.isFinite(preset.M) ? preset.M : 0,
+        K: preset.K,
+      };
+    } else {
+      const F = new Set(list.map((u) => u.cat?.country).filter(Boolean)).size;
+      const supportish = list.filter((u) => ['support', 'hq'].includes(u.cat?.class)).length;
+      const R = supportish / list.length;
+      info = computeMixed({ F, R });
+    }
+    engine.mixed[side] = info;
+    for (const u of list) u.k = info.K;
   }
 }
 

@@ -6,6 +6,7 @@ import { loadCatalog } from '../src/data/catalog.js';
 import { validateState } from '../src/protocol/state.js';
 import { validateOrders } from '../src/protocol/orders.js';
 import { encodeLine, decodeLine } from '../src/protocol/codec.js';
+import { validateOrbat } from '../src/sim/orbat.js';
 import { sampleState, sampleOrders, sampleOrbat } from '../src/fixtures.js';
 
 let failed = 0;
@@ -82,13 +83,20 @@ for (const [name, payload, fn] of negOrders) {
   else ok(`${name} → ${r.errors[0].code}`);
 }
 
-console.log('6. 编制样例');
+console.log('6. 编制（ORBAT）');
 const orbat = sampleOrbat();
 if (catalog) {
-  const missing = [];
-  for (const u of orbat.units) if (!catalog.byId.has(u.kind)) missing.push(u.kind);
-  if (missing.length) bad(`orbat 引用了目录里没有的型号：${missing.join(', ')}`);
-  else ok(`${orbat.units.length} 个单位的型号都在目录内`);
+  const res = validateOrbat(orbat, { catalog });
+  if (!res.ok) bad('编制样例校验失败', res.errors);
+  else {
+    const s = res.summary;
+    ok(`${s.unitCount} 个单位 · ${s.byClass.armor.count} 装甲 · 预算 ${s.costUsd} USD · 混编 K=${s.mixed.K}`);
+  }
+  const negOrbat = structuredClone(orbat);
+  negOrbat.units = negOrbat.units.filter((u) => u.kind !== 'cn_battalion_hq');
+  const neg = validateOrbat(negOrbat, { catalog });
+  if (neg.ok) bad('缺营部的编制应当被拒绝');
+  else ok(`缺营部编制 → ${neg.errors[0].code}`);
 } else {
   bad('目录不可用，跳过编制引用检查');
 }

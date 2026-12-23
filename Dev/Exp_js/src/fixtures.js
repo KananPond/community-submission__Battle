@@ -310,7 +310,8 @@ export function sampleOrders() {
 }
 
 /**
- * 一份最小的合法 orbat（M1 只校验结构，不做预算裁决）。
+ * 一份最小的合法 orbat（M4：能通过预算 / 上限 / 强制要素 / 连排编组校验）。
+ * 仅含 1 个营部、1 个连部、2 个步枪班、1 辆坦克、1 辆补给车、1 个侦察班。
  * @returns {object}
  */
 export function sampleOrbat() {
@@ -322,7 +323,11 @@ export function sampleOrbat() {
       {
         id: 'c1',
         hq: 'b-c1hq',
-        units: ['b-101', 'b-102', 'b-201', 'b-901'],
+        units: ['b-101', 'b-102', 'b-201', 'b-901', 'b-301'],
+        platoons: [
+          { id: 'p1', units: ['b-101', 'b-102'] },
+          { id: 'p2', units: ['b-201'] },
+        ],
       },
     ],
     units: [
@@ -332,6 +337,7 @@ export function sampleOrbat() {
       { id: 'b-102', kind: 'cn_rifle_squad' },
       { id: 'b-201', kind: 'cn_vt4' },
       { id: 'b-901', kind: 'cn_supply_truck' },
+      { id: 'b-301', kind: 'cn_recon_squad' },
     ],
   };
 }

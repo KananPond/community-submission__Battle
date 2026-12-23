@@ -18,5 +18,6 @@ export * from './tuning.js';
 export * from './combat.js';
 export * from './engine.js';
 export * from './view.js';
+export * from './orbat.js';
 export * from './scenario.js';
 export * from './match.js';

@@ -1,21 +1,22 @@
 /**
- * 场景装配：地图 + 编制 → 一支能上场的部队。
+ * 场景装配：地图 + 编制（ORBAT）→ 一支能上场的部队。
  *
- * 编制（ORBAT）按 R-6.1「营级战斗队」的骨架：营部 1 + 3 个机动连（各 1 连部 +
- * 2 步枪班 + 1 步战车）+ 坦克排 + 火力支援 + 侦察 + 补给 + 电战 / 无人机 / 防空。
- * 远低于 R-6.2 的 100 上限——ORBAT 购买流程在 M3 之外，这里给一份固定编成。
+ * 内置三国各一份同档编成（R-6.4：一律外贸型号），以 ORBAT 文档形式给出并走同一套
+ * `compileOrbat` 校验（预算 / 单类 / 单型号上限 / 强制要素 / 连排编组，R-6.2）。
+ * 也可传入自定义 `blueOrbat` / `redOrbat`；非法编制在装配前被拒。
  *
  * 初始部署按 R-1.5 落在各自的进场区（南 6 行 / 北 6 行）。规则说部署命令由 bot
  * 在第一帧下达，这里先给一个**确定性摆位**当"进场区集结"，第 1 回合 delay=0，
  * bot 有整整一回合把它挪到想去的格子上。
  *
- * 无人机**开局不在图上**：ORBAT 里的无人机平台条目进 `uav_stock`（R-2.9），
+ * 无人机**开局不在图上**：ORBAT 的 `uav_stock` 进 `uav_stock`（R-2.9），
  * 放飞后才变成单位。战机池与反炮兵雷达是场外资产，从想定 config 读，缺省 2 架 / ACM 55 / 每方 1 座。
  */
 
 import { loadCatalog } from '../data/catalog.js';
 import { createEngine } from './engine.js';
 import { loadMap, inMap } from './map.js';
+import { compileOrbat } from './orbat.js';
 import { key, distance } from '../protocol/hex.js';
 import { AIR, DEPLOY } from './tuning.js';
 
@@ -78,38 +79,59 @@ export const ROSTERS = Object.freeze({
   },
 });
 
-/** 一份编成的「条目」：型号 + 编入哪个连 + 进场深度（0 最靠后，2 最靠前）。 */
-function rosterEntries(country) {
+/**
+ * 把内置编成转成一份 ORBAT 文档（id 不带侧别前缀，装配时按 side prefix 映射）。
+ * 结构与 `src/sim/orbat.js` 顶部注释一致。
+ */
+export function rosterOrbat(country) {
   const r = ROSTERS[country];
   if (!r) throw new Error(`未知来源国 ${country}`);
-  const out = [
-    { kind: r.hq, co: null, depth: 0, tag: 'hq' },
-    { kind: r.arty, co: null, depth: 0, tag: 'arty' },
-    { kind: r.supply, co: null, depth: 0, tag: 'supply' },
-    { kind: r.jammer, co: null, depth: 0, tag: 'jam' },
-    { kind: r.detector, co: null, depth: 0, tag: 'det' },
-    { kind: r.sam, co: null, depth: 1, tag: 'sam' },
-    { kind: r.recon, co: null, depth: 2, tag: 'recon' },
+  const units = [
+    { id: 'hq', kind: r.hq },
+    { id: 'arty', kind: r.arty },
+    { id: 'supply', kind: r.supply },
+    { id: 'jam', kind: r.jammer },
+    { id: 'det', kind: r.detector },
+    { id: 'sam', kind: r.sam },
+    { id: 'recon', kind: r.recon },
   ];
-  r.operators.forEach((o, i) => out.push({ kind: o.op, co: null, depth: 0, tag: `op${i + 1}` }));
-  for (const co of ['c1', 'c2', 'c3']) {
-    out.push({ kind: r.coHq, co, depth: 0, tag: `${co}hq` });
-    out.push({ kind: r.squad, co, depth: 2, tag: `${co}-a` });
-    out.push({ kind: r.squad, co, depth: 2, tag: `${co}-b` });
-    out.push({ kind: r.ifv, co, depth: 1, tag: `${co}-ifv` });
-  }
-  out.push({ kind: r.tank, co: 'c1', depth: 1, tag: 'tk1' });
-  out.push({ kind: r.tank, co: 'c1', depth: 1, tag: 'tk2' });
-  return out;
-}
+  r.operators.forEach((o, i) => units.push({ id: `op${i + 1}`, kind: o.op }));
 
-/** 该国编成里的无人机库存（型号 id → 架数）。 */
-function rosterUavStock(country) {
-  const r = ROSTERS[country];
-  if (!r) throw new Error(`未知来源国 ${country}`);
-  const stock = {};
-  for (const o of r.operators) stock[o.uav] = (stock[o.uav] ?? 0) + o.n;
-  return stock;
+  const companies = [];
+  for (const coId of ['c1', 'c2', 'c3']) {
+    const a = `${coId}-a`;
+    const b = `${coId}-b`;
+    const ifv = `${coId}-ifv`;
+    units.push(
+      { id: `${coId}hq`, kind: r.coHq },
+      { id: a, kind: r.squad },
+      { id: b, kind: r.squad },
+      { id: ifv, kind: r.ifv },
+    );
+    companies.push({
+      id: coId,
+      hq: `${coId}hq`,
+      units: [a, b, ifv],
+      platoons: [
+        { id: 'p1', units: [a, b] },
+        { id: 'p2', units: [ifv] },
+      ],
+    });
+  }
+  units.push({ id: 'tk1', kind: r.tank }, { id: 'tk2', kind: r.tank });
+  companies[0].units.push('tk1', 'tk2');
+  companies[0].platoons.push({ id: 'p3', units: ['tk1', 'tk2'] });
+
+  const uav_stock = {};
+  for (const o of r.operators) uav_stock[o.uav] = (uav_stock[o.uav] ?? 0) + o.n;
+
+  return {
+    version: 1,
+    country,
+    units,
+    companies,
+    ...(Object.keys(uav_stock).length ? { uav_stock } : {}),
+  };
 }
 
 /**
@@ -117,8 +139,11 @@ function rosterUavStock(country) {
  *
  * @param {object} p
  * @param {string} [p.mapId]      地图 id，默认 c01-burghaun
+ * @param {object} [p.map]        直接传入 createMap() 产出的地图（测试/自定义图用，优先于 mapId）
  * @param {'CN'|'US'|'RU'} [p.blueCountry]
  * @param {'CN'|'US'|'RU'} [p.redCountry]
+ * @param {object} [p.blueOrbat]  自定义蓝方 ORBAT 文档（缺省用 blueCountry 的内置编成）
+ * @param {object} [p.redOrbat]   自定义红方 ORBAT 文档（缺省用 redCountry 的内置编成）
  * @param {number|string} [p.seed]
  * @param {string} [p.mapDir]
  * @param {'contested'|'blue'|'red'} [p.airControl] 制空归属（R-4.5）
@@ -128,8 +153,11 @@ function rosterUavStock(country) {
  */
 export function createScenario({
   mapId = 'c01-burghaun',
+  map: providedMap,
   blueCountry = 'CN',
   redCountry = 'RU',
+  blueOrbat,
+  redOrbat,
   seed = 1,
   mapDir,
   airControl = 'contested',
@@ -138,14 +166,20 @@ export function createScenario({
   radars = 1,
 } = {}) {
   const catalog = loadCatalog();
-  const map = loadMap(mapId, mapDir ? { dir: mapDir } : {});
+  const map = providedMap ?? loadMap(mapId, mapDir ? { dir: mapDir } : {});
   // 地图文件可以带一份 `config` 覆盖想定缺省值；现有地图都没有这个键
   const mapCfg = map.raw?.config ?? {};
 
-  const blue = buildSide({ catalog, map, side: 'blue', country: blueCountry, prefix: 'b' });
-  const red = buildSide({ catalog, map, side: 'red', country: redCountry, prefix: 'r' });
+  const blueCompiled = compileOrbat(blueOrbat ?? rosterOrbat(blueCountry), { catalog });
+  const redCompiled = compileOrbat(redOrbat ?? rosterOrbat(redCountry), { catalog });
 
-  const uavStock = { blue: rosterUavStock(blueCountry), red: rosterUavStock(redCountry) };
+  const blue = buildSide({ catalog, map, side: 'blue', prefix: 'b', orbat: blueCompiled });
+  const red = buildSide({ catalog, map, side: 'red', prefix: 'r', orbat: redCompiled });
+
+  const uavStock = {
+    blue: { ...blueCompiled.uavStock },
+    red: { ...redCompiled.uavStock },
+  };
   const uavCatalog = {};
   for (const model of new Set([...Object.keys(uavStock.blue), ...Object.keys(uavStock.red)])) {
     const cat = catalog.get(model);
@@ -161,6 +195,7 @@ export function createScenario({
     radars: buildRadars({ mapCfg, radars, blueCountry, redCountry }),
     uavStock,
     uavCatalog,
+    mixed: { blue: blueCompiled.mixed, red: redCompiled.mixed },
     catalog,
   };
 
@@ -172,7 +207,8 @@ export function createScenario({
     blue,
     red,
     uavStock,
-    config: { mapId, blueCountry, redCountry, seed, ...engineConfig },
+    orbat: { blue: blueCompiled.summary, red: redCompiled.summary },
+    config: { mapId: map.id, blueCountry, redCountry, seed, ...engineConfig },
   };
 }
 
@@ -190,33 +226,56 @@ function buildRadars({ mapCfg, radars, blueCountry, redCountry }) {
 }
 
 /** 造一侧的全部单位，并完成进场区摆位。 */
-export function buildSide({ catalog, map, side, country, prefix }) {
+export function buildSide({ catalog, map, side, country, prefix, orbat }) {
+  const compiled = orbat ?? compileOrbat(rosterOrbat(country), { catalog });
   const units = [];
   const used = new Map(); // hexKey → 计数，做堆叠约束
+  const seenIds = new Set();
 
-  const entries = rosterEntries(country);
-  for (const entry of entries) {
-    const cat = catalog.must(entry.kind);
-    const id = `${prefix}-${entry.tag}`;
+  const mapId = (raw) => (raw.startsWith(`${prefix}-`) ? raw : `${prefix}-${raw}`);
+
+  for (const entry of compiled.units) {
+    const id = mapId(entry.id);
+    if (seenIds.has(id)) throw new Error(`ORBAT 单位 id 映射到场景后重复：${id}`);
+    seenIds.add(id);
+    const cat = entry.cat ?? catalog.must(entry.kind);
     const u = {
       id,
       side,
       kind: entry.kind,
       cat,
-      co: entry.co,
+      co: entry.co ?? null,
       weapons: resolveWeapons(catalog, cat),
       ...(cat.strength !== undefined ? { form: 'squad', parent: null, strength: cat.strength } : {}),
       ammo: { ...(cat.ammo_base ?? {}) },
-      ...(cat.supply ? { supply: { ...cat.supply }, supply_max_targets: cat.class === 'hq' && entry.tag === 'hq' ? 1 : 3 } : {}),
+      ...(cat.supply
+        ? { supply: { ...cat.supply }, supply_max_targets: cat.role === 'battalion_hq' ? 1 : 3 }
+        : {}),
       posture: 'combat',
       facing: side === 'blue' ? 0 : 180,
     };
-    u.pos = placeUnit({ map, u, side, depth: entry.depth, index: units.length, total: entries.length, used });
+    u.pos = placeUnit({
+      map,
+      u,
+      side,
+      depth: depthFor(cat),
+      index: units.length,
+      total: compiled.units.length,
+      used,
+    });
     const k = key(u.pos);
     used.set(k, (used.get(k) ?? 0) + 1);
     units.push(u);
   }
   return units;
+}
+
+/** 进场区确定性摆位的深度档：步兵/侦察靠前，装甲居中，指挥与支援靠后。 */
+function depthFor(cat) {
+  if (cat.class === 'infantry' || cat.class === 'recon') return 2;
+  if (cat.class === 'armor') return 1;
+  if (cat.class === 'support' && cat.role === 'sam') return 1;
+  return 0;
 }
 
 /** 把 catalog 里的武器引用解析成完整武器对象（班组带件数，平台默认 1 件）。 */
