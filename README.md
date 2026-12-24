@@ -23,9 +23,12 @@ LLM 限时（建议 90~120 分钟）编写一个 Go 程序作为 bot，通过 st
 | [`Dev/Docs/`](Dev/Docs/) | 设计、规则草案、装备口径、实施计划 | 迭代中 |
 | [`Dev/Maps/`](Dev/Maps/) | 20 张真实地形地图源文件（可手改） | 已定 |
 | [`Docs/`](Docs/) | 对外细则：外贸装备总表与校验、友伤机制 | 已定 |
-| [`Battle/`](Battle/) | **正式发布区**：已冻结的产物 | 待填充 |
-| `Battle/Maps/` | 地图正式副本（由 `Dev/Maps/` 同步，勿手改） | 已定 |
+| [`Battle/`](Battle/) | **正式发布区**：已冻结的产物 | 仅地图已发布，其余待 v1.0 冻结 |
+| `Battle/Maps/` | 地图正式副本（含想定与初始区域，由 `Dev/Maps/` 同步，勿手改） | 已定 |
 | `Battle/bots/` `results/` `tools/` `docs/` | 发布期目录骨架 | 空 |
+| `Dev/Src_go/workspace/` | 选手包（模板 bot、5 张调试图、交卷目录） | 模板可用（暂在 Dev） |
+| [`裁判台/`](裁判台/) | M7 裁判台 GUI/CLI、上下半场流程、自测积分平台、三保险存储 | 已跑通（M7） |
+| `tools/` | 地图集构建与 20 图推演想定生成/叠加同步脚本（纯标准库可重放想定） | 可用 |
 
 ## 核心设定（已锁定）
 
@@ -68,18 +71,31 @@ M7 上下半场赛事（以下命令在**仓库根目录**执行；GUI 可双击
 ```bash
 py -3 -X utf8 裁判台/referee_desk.py --init <比赛根>
 py -3 -X utf8 裁判台/referee_desk.py --run-half <比赛根> 1 --models firefight@modelA
-py -3 -X utf8 裁判台/referee_desk.py --verify <比赛根>
-python 裁判台/test_m7.py -v           # M7 单元测试
-python 裁判台/test_m7_e2e.py          # M7 真实引擎端到端验收
+py -3 -X utf8 裁判台/referee_desk.py --issue-half2 <比赛根>          # 上半场冻结后下发下半场与自测积分
+py -3 -X utf8 裁判台/referee_desk.py --verify <比赛根>               # 三保险全量校验
+cd 裁判台
+py -3 -X utf8 -m unittest test_m7 -v   # M7 单元测试（9 项）
+py -3 -X utf8 test_m7_e2e.py           # M7 真实引擎端到端验收（输出 E2E_OK）
 ```
 
 > M7 赛制要点：两个半场都必须**所有已登记选手收卷封存后才能开赛**，但收齐后裁判台可**只勾选某一个模型只比其上半场或下半场切片**（自动复用已冻结对局，与一次全员跑完全等价）；下半场模型拿到上半场排名和按排名分配的自测积分，在本地对战平台自选对手（其他模型的上半场封存 bot）与轮次（单局回合数）自测（纯 CLI 或 `--debug` 本地 WebUI），自测返回全程结果与选手包回放器可读的回放 JSON。总分 = `w1·S下 + w2·(S下−S上)`（默认 0.8 / 0.2）。成绩采用 **SQLite + 原始 JSON + SHA-256** 三保险。详见 [Dev/PLAN.md](Dev/PLAN.md) 的 M7 章节。
 >
 > **推演想定与自选部署**：全部 20 张地图（15 比赛图 + 5 调试图）都配了参考真实冷战计划与真实地理位置制定的**推演想定**，分**争夺、攻守、反击、突破-阻截**四类；每份想定规定画在地图 SVG 上的蓝/红**初始区域多边形**和**战斗目标**（含攻守初始归属与想定胜负条件）。模型赛前通过交 **`deployment.json`** 在己方初始区域内自选每个单位的初始落位（可用 `arena scenario` 查多边形、单位 ID 并预校验；不交或部分未填由引擎在区域内自动摆位）。规则口径见 [Dev/Docs/RULES.md](Dev/Docs/RULES.md) R-1.3 / R-1.5 / R-7.2。
 
-M3 规则草案机制已经跑通：协议 v2、目标指示、电战、无人机、战机池与制空检定、多路径胜负；同种子可逐字节复现。
-`orbat`、`replay` 与 `rating`（含 `arena rate`、SVG/单文件 HTML 天梯图与 `ratings.json` 跨轮续算）已在 Go 层实现；
-`judge` 判罚链仍是桩，详见 [Dev/Src_go/README.md](Dev/Src_go/README.md) 与 [Dev/PLAN.md](Dev/PLAN.md)。
+赛前自选部署（`deployment.json`）可在 `Dev/Src_go` 下用 `arena scenario` 查询与离线预校验，再交给 `arena run` 或对局/自测流程使用：
+
+```bash
+cd Dev/Src_go
+go run ./cmd/arena scenario --map d01-demerthin                                # 查询想定、初始区域多边形、单位 ID 与 deployment schema
+go run ./cmd/arena scenario --map d01-demerthin --deployment-blue deploy.json  # 离线校验蓝方部署文件（合法输出 ok:true）
+go run ./cmd/arena run --map d01-demerthin --deployment-blue deploy.json --turns 60 --record replay.json
+go run ./cmd/arena replay --in replay.json --verify --html replay.html         # 回放已固化开局坐标，无需外部部署文件即可复核
+```
+
+### 当前完成度与已知边界
+
+- **已实现（Go 与 JS 双端对齐）**：协议 v2 与 M3 规则草案机制（目标指示、电战、无人机、战机池与制空、多路径胜负，同种子逐字节可复现）；M4 ORBAT 校验/编译与混编惩罚、两档基准 bot；M5 自包含回放、SHA-256 防篡改复核与单文件 HTML viewer（按决议不含视频导出）；M6 Glicko-2 天梯（`arena rate`、小系列、S/A/B/C 分档与跨轮续算）；M7 想定胜负与初始区域、`deployment.json` 自选部署及裁判台上下半场与自测平台。
+- **尚未完成 / 未冻结**：`internal/judge` 判罚链（跑 bot 进程的超时/崩溃裁决、用时统计与仲裁）仍是桩；比赛规则仍为 **v0.12 草案**（未冻结 v1.0），ORBAT 预算与部分数值仍为暂定 TBD；正式规则与选手包尚未迁入 `Battle/`（发布区现状见 [Battle/README.md](Battle/README.md)）。详见 [Dev/Src_go/README.md](Dev/Src_go/README.md) 与 [Dev/PLAN.md](Dev/PLAN.md)。
 
 ## 文档入口
 

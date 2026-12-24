@@ -7,19 +7,27 @@
 
 | 路径 | 内容 | 来源 |
 |---|---|---|
-| `Maps/` | 20 张真实地形地图（json 地形数据 + svg 预览 + 索引页） | 由 [Dev/Maps/](../Dev/Maps/) 同步生成，**勿手改** |
+| `Maps/` | 20 张真实地形地图（json 地形数据 + 带初始区域/进攻轴线的 svg 预览 + 索引页），已写入四类冷战推演想定与战斗目标 | 由 [Dev/Maps/](../Dev/Maps/) 经 `tools/apply_scenarios.py` / `tools/atlas_index.py` 同步生成，**勿手改** |
 | `bots/` `results/` `tools/` `docs/` | 发布期目录骨架，暂空 | — |
 
-> 引擎已能打完整一局（M2 验收通过），但仍在 `Dev/Src_go/` 迭代，等规则冻结、M3 裁判链打通后再迁入这里。
+## 发布进度说明
+
+M1–M7 的工程能力（协议 v2 与规则草案机制、ORBAT 与混编、两档基准 bot、回放与 HTML viewer、Glicko-2 天梯、上下半场赛制与自测积分平台、想定与 `deployment.json` 自选部署）均已合入 `main`，代码位于 `Dev/Src_go/` 与仓库根的 `裁判台/`。
+
+但按“**未定稿不进 `Battle/`**”的原则，以下两项尚未满足迁入条件：
+1. 比赛规则仍为 **v0.12 草案**，未冻结为 v1.0，ORBAT 预算等部分数值仍待标定；
+2. Go 侧 `internal/judge` 判罚链（超时/崩溃裁决、用时统计与仲裁）仍是桩，尚未接入验收。
+
+因此正式引擎、规则文件与选手包目前仍留在 `Dev/`，本目录现阶段只发布已同步的地图正式副本。
 
 ## 待填充（冻结后迁入）
 
-| 项 | 当前所在 | 迁入条件 |
-|---|---|---|
-| 比赛规则 `RULES.md` | [Dev/Docs/RULES.md](../Dev/Docs/RULES.md) | 规则冻结为 v1.0、数值标定完成 |
-| 引擎与 `arena` | [Dev/Src_go/](../Dev/Src_go/) | **M2 已通过**；待 M3（裁判与 bot 判罚）验收 |
-| 选手包 `workspace/` | [Dev/Src_go/workspace/](../Dev/Src_go/workspace/) | 协议冻结（M1，已具备）+ 规则冻结 |
-| 赛程配置 | [Dev/Src_go/tournament/](../Dev/Src_go/tournament/) | M7 赛事跑通 |
+| 项 | 当前所在 | 迁入条件 | 当前进度 |
+|---|---|---|---|
+| 比赛规则 `RULES.md` | [Dev/Docs/RULES.md](../Dev/Docs/RULES.md) | 规则冻结为 v1.0、数值标定完成 | v0.12 草案迭代中 |
+| 引擎与 `arena` | [Dev/Src_go/](../Dev/Src_go/) | 规则冻结 v1.0 + `judge` 判罚链接入并验收 | M4–M7 功能已合入 `main`；`judge` 未接 |
+| 选手包 `workspace/` | [Dev/Src_go/workspace/](../Dev/Src_go/workspace/) | 规则冻结 v1.0（协议 v2 已定型） | 模板 bot 可用，暂在 `Dev/Src_go/workspace/` |
+| 赛程与裁判台工具 | [Dev/Src_go/tournament/](../Dev/Src_go/tournament/) 与 [裁判台/](../裁判台/) | 规则冻结 v1.0 后随正式包一并发布 | M7 上下半场、自测平台与三保险存储已跑通 |
 
 ## 地图
 

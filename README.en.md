@@ -4,8 +4,8 @@
 
 A community-built engineering repo for an "AI Algorithm Battle" competition: LLMs develop a bot in Go under a time limit, bots fight bots in a deterministic battalion-level tactical wargame, and results are ranked with Glicko-2.
 
-> Status: **M3 draft mechanics are in the engine** (rules v0.12 draft; `judge` still pending); **M4 ORBAT & benchmark bots, M5 replay + standalone HTML viewer, and M6 Glicko-2 rating/ladder charts are done** (video export intentionally out of scope for the M5 pass).
-> Development happens in `Dev/`; `Battle/` is the release area and only holds frozen artifacts.
+> Status: **M3 draft mechanics are in the engine** (rules v0.12 draft; `judge` still a stub); **M4 ORBAT & benchmark bots, M5 replay + standalone HTML viewer, M6 Glicko-2 rating/ladder charts, and M7 two-half tournament format + self-test platform + Cold War scenarios & `deployment.json` on all 20 maps are done** (video export intentionally out of scope for M5).
+> Development happens in `Dev/`; `Battle/` is the release area and only holds frozen artifacts (currently only the synced map set is published there; engine and contestant package stay in `Dev/` until rules freeze at v1.0 and `judge` is wired in).
 
 ## In one sentence
 
@@ -23,9 +23,12 @@ Under a time limit (90–120 minutes recommended), an LLM writes a Go program as
 | [`Dev/Docs/`](Dev/Docs/) | Design, draft rules, equipment policy, plan | Iterating |
 | [`Dev/Maps/`](Dev/Maps/) | 20 real-terrain map sources (editable) | Frozen |
 | [`Docs/`](Docs/) | External detail: export-equipment tables, friendly fire | Frozen |
-| [`Battle/`](Battle/) | **Release area**: frozen artifacts only | To be filled |
-| `Battle/Maps/` | Map release copy (synced from `Dev/Maps/`, do not edit) | Frozen |
+| [`Battle/`](Battle/) | **Release area**: frozen artifacts only | Maps published; engine pending v1.0 freeze |
+| `Battle/Maps/` | Map release copy with scenarios & initial zones (synced from `Dev/Maps/`, do not edit) | Frozen |
 | `Battle/bots/` `results/` `tools/` `docs/` | Release-time directory skeleton | Empty |
+| `Dev/Src_go/workspace/` | Contestant package (template bot, 5 debug maps, submission dir) | Template works (still in Dev) |
+| [`裁判台/`](裁判台/) | M7 referee desk GUI/CLI, two-half pipeline, self-test points platform, triple-redundant storage | Working (M7) |
+| `tools/` | Map atlas build + 20-map Cold War scenario generation/sync scripts | Usable |
 
 ## Core settings (locked)
 
@@ -59,8 +62,32 @@ go run ./cmd/arena run --blue-name botA --red-name botB --turns 40 --result-json
 go run ./cmd/arena rate --in results --out-dir ladder-out
 ```
 
-The M3 draft mechanics are up: protocol v2, target indication, EW, UAVs, fighter pool with air-control checks, and multi-path victory; the same seed reproduces byte-for-byte.
-`orbat`, `replay` and `rating` (`arena rate`, SVG/HTML ladder charts, `ratings.json` state carry-over) are implemented in Go; `judge` remains a stub. See [Dev/Src_go/README.md](Dev/Src_go/README.md) and [Dev/PLAN.md](Dev/PLAN.md).
+M7 tournament and scenarios (run from the **repo root**; GUI via `裁判台/裁判台.bat`):
+
+```bash
+py -3 -X utf8 裁判台/referee_desk.py --init <contest-root>
+py -3 -X utf8 裁判台/referee_desk.py --run-half <contest-root> 1 --models firefight@modelA
+py -3 -X utf8 裁判台/referee_desk.py --issue-half2 <contest-root>
+py -3 -X utf8 裁判台/referee_desk.py --verify <contest-root>
+cd 裁判台 && py -3 -X utf8 -m unittest test_m7 -v && py -3 -X utf8 test_m7_e2e.py
+```
+
+- **Two-half format**: every registered contestant must submit & freeze before a half can start. Once started, referees may run a **single-model half slice** (already-frozen games are reused with identical scores to a full run). Half 2 gives models their half-1 ranking and rank-allocated self-test points (default 2400 down to 1200) to run extra matches against other models' frozen half-1 bots via pure CLI or `--debug` local WebUI (bound strictly to `127.0.0.1`). Final score = `w1·S_half2 + w2·(S_half2 − S_half1)` (default 0.8 / 0.2), stored with SQLite + raw JSON + SHA-256 triple-redundant verification.
+- **Scenarios & `deployment.json`**: all 20 maps carry a Cold War scenario in one of four modes (contested / attack-defense / counterattack / breakthrough-block) with drawn initial-zone polygons and fixed objectives. Models may submit a `deployment.json` mapping unit IDs to `[col,row]` inside their initial zone (stack limit 3 per side per hex); unlisted units are auto-placed deterministically.
+
+Pre-match deployment query/validation and replay (run in `Dev/Src_go`):
+
+```bash
+cd Dev/Src_go
+go run ./cmd/arena scenario --map d01-demerthin                                # inspect scenario, polygons, unit IDs, schema
+go run ./cmd/arena scenario --map d01-demerthin --deployment-blue deploy.json  # offline validation
+go run ./cmd/arena run --map d01-demerthin --deployment-blue deploy.json --turns 60 --record replay.json
+go run ./cmd/arena replay --in replay.json --verify --html replay.html         # replay embeds initial positions
+```
+
+### Current completeness & known boundaries
+
+The M3 draft mechanics are up: protocol v2, target indication, EW, UAVs, fighter pool with air-control checks, and multi-path victory; the same seed reproduces byte-for-byte. `orbat`, `replay` and `rating` (`arena rate`, SVG/HTML ladder charts, `ratings.json` state carry-over) are implemented in Go, as are the M7 scenario and tournament/self-test tooling. `judge` (process supervision, timeout/crash adjudication, timing & arbitration) remains a stub, rules are still v0.12 draft (ORBAT budget and some numbers TBD), and formal rules / contestant package are not yet migrated into `Battle/` (see [Battle/README.md](Battle/README.md)). See [Dev/Src_go/README.md](Dev/Src_go/README.md) and [Dev/PLAN.md](Dev/PLAN.md).
 
 ## Documents
 

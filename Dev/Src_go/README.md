@@ -2,8 +2,8 @@
 
 Go 工程，`Battle/` 冻结版的代码来源。
 
-**当前进度**：M2 模拟核心、M3 v0.12 规则草案机制、**M4 Go ORBAT 与两档基准 bot**、**M5 回放与单文件 HTML 可视化**、**M6 Glicko-2 天梯**已落地。
-规则仍为 v0.12 草案；`internal/judge` 判罚链未接，ORBAT 中预算/单类上限等 TBD 值待 M7 标定。M5 按决议**不含视频导出**，M6 不负责 M7 赛程生成。
+**当前进度**：M2 模拟核心、M3 v0.12 规则草案机制、**M4 Go ORBAT 与两档基准 bot**、**M5 回放与单文件 HTML 可视化**、**M6 Glicko-2 天梯**、**M7 推演想定与赛前 `deployment.json` 自选部署**已落地（M7 上下半场赛程与自测积分平台在仓库根 `裁判台/` 实现）。
+规则仍为 v0.12 草案；`internal/judge` 判罚链未接，ORBAT 预算等 TBD 数值仍待标定。M5 按决议**不含视频导出**。
 
 > 规则见 [../Docs/RULES.md](../Docs/RULES.md) · 设计见 [../Docs/DESIGN.md](../Docs/DESIGN.md) · 计划与验收口径见 [../PLAN.md](../PLAN.md)
 
@@ -144,11 +144,24 @@ go run ./cmd/arena rate --in results_period2 --state ladder-out/ratings.json --o
 
 无第三方 Go 依赖，Go ≥ 1.21 即可。
 
+### 推演想定与赛前自选部署（M7）
+
+20 张地图均带 `scenario` 想定（`contested` 争夺 / `attack_defense` 攻守 / `counterattack` 反击 / `breakthrough` 突破-阻截）、初始区域多边形 `initial_zones` 与固定战斗目标。非争夺剧本按 `win_condition` 判胜负并设初始归属（门控 V4 防止守方开局误触发城镇夺控）；争夺剧本沿用 R-7.2。
+
+模型赛前可在初始区域内用 `deployment.json` 指定己方单位落位（key 用场景单位 ID 或去前缀 `orbat_id`，值为 `[col,row]`；未列出的单位在区域内确定性兜底摆位）。引擎校验多边形内、地形可通行、堆叠 ≤ 上限；回放 `Scenario` 已固化实际开局坐标，`replay --verify` 无需外部部署文件即可逐字节复核。
+
+```bash
+go run ./cmd/arena scenario --map d01-demerthin                                # 查询想定、多边形、单位 ID 与 deployment_schema
+go run ./cmd/arena scenario --map d01-demerthin --deployment-blue deploy.json  # 离线校验部署文件
+go run ./cmd/arena run --map d01-demerthin --deployment-blue deploy.json --turns 60 --record replay.json
+# 也支持 --deployment（双方合并形或按地图 id 的字典）与 --deployment-red
+```
+
 ## 目录
 
 | 路径 | 内容 | 状态 |
 |---|---|---|
-| `cmd/arena/` | 命令行入口：`run` / `replay` / `rate` / `check` / `list` / `data` | 已实现 |
+| `cmd/arena/` | 命令行入口：`run` / `replay` / `rate` / `scenario` / `check` / `list` / `data` | 已实现 |
 | `internal/sim/` | 确定性模拟核心、ORBAT 场景装配、混编 `K`、`MatchInput.AfterTurn` 对局挂钩 | **已实现** |
 | `internal/protocol/` | 引擎 ↔ bot 的 stdin/stdout JSON 协议与字段校验 | **已实现** |
 | `internal/data/` | 装备目录（平台 / 班组 / 武器三层，逐条带置信度与出处） | **已实现** |
@@ -172,7 +185,7 @@ go run ./cmd/arena rate --in results_period2 --state ladder-out/ratings.json --o
 | `phases.go` / `phases_m3.go` | 四相位具体实现与 M3 电战/无人机/制空/拔雷达/胜负判定 |
 | `sight.go` | 发现距离、三级可见性、滞后与过期 |
 | `view.go` | 上帝视角 → 单方 State（按 R-1.4 裁迷雾；首帧全量地形行、其后 `changed_rows`） |
-| `scenario.go` | 内置 `RosterOrbat` 与自定义 ORBAT → 单位，进场区确定性摆位 |
+| `scenario.go` / `scenario_spec.go` | 内置 `RosterOrbat` 与自定义 ORBAT → 单位、想定初始区域与 `deployment` 摆位、四类剧本胜负判定 |
 | `match.go` | 跑完整一局、计分与判定、`AfterTurn` 钩子、确定性复核快照 |
 
 ## 与 JS 参考实现的关系
