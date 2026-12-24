@@ -1,7 +1,8 @@
 import json, os, shutil, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from atlas_build import OBJ_KIND
+# 内联字典常量，避免仅为取文案而 import atlas_build 触发 numpy 依赖
+OBJ_KIND = {"core": "城镇核心区", "edge": "城镇边缘区", "hub": "交通枢纽", "height": "高地/观测哨"}
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAPS = os.path.join(ROOT, "Dev", "Maps")
@@ -41,6 +42,8 @@ for s in sites:
         "region": d["region"], "theme": d["theme"],
         "center": d["center"], "bbox": d["bbox"], "grid": d["grid"],
         "objectives": d["objectives"],
+        "scenario_mode": (d.get("scenario") or {}).get("mode"),
+        "scenario_name": (d.get("scenario") or {}).get("name"),
         "military_in_bbox": d.get("military_in_bbox", False),
         "composition": {LAB.get(k, k): round(v / total * 100, 1) for k, v in sorted(comp.items(), key=lambda x: -x[1])},
         "files": {"json": f"{d['id']}.json", "svg": f"{d['id']}.svg"},
@@ -132,6 +135,15 @@ for m in maps:
         shutil.copy2(os.path.join(MAPS, f"{m['id']}.{ext}"), os.path.join(WS, f"{m['id']}.{ext}"))
         dn += 1
 print(f"debug maps into player package: {dn} files -> Dev/Src_go/workspace/maps")
+
+SGM = os.path.join(ROOT, "Dev", "Src_go", "Maps")
+os.makedirs(SGM, exist_ok=True)
+sn = 0
+for f in os.listdir(MAPS):
+    if f.endswith((".json", ".svg", "CATALOG.md")) and os.path.isfile(os.path.join(MAPS, f)):
+        shutil.copy2(os.path.join(MAPS, f), os.path.join(SGM, f))
+        sn += 1
+print(f"engine runtime maps synced: {sn} files -> Dev/Src_go/Maps")
 
 RT = os.path.join(ROOT, "Battle", "Maps")
 # 只同步「生成物」，绝不同步 README 之类手写文档：

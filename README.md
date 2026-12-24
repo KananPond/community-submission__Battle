@@ -4,7 +4,7 @@
 
 社区自建「AI 算法对抗大赛」的工程仓库：LLM 限时用 Go 研发 bot，bot 与 bot 在确定性营级战术兵棋中对战，赛后用 Glicko-2 出天梯图。
 
-> 当前状态：**M3 规则草案机制已落引擎**（Go 与 JS 双实现，规则 v0.12 草案，裁判链 `judge` 待接）；**M4 编制与基准 bot、M5 回放与 HTML 可视化、M6 Glicko-2 天梯图已完成**（M5 本轮不含视频导出）。
+> 当前状态：**M3 规则草案机制已落引擎**（Go 与 JS 双实现，规则 v0.12 草案，裁判链 `judge` 待接）；**M4 编制与基准 bot、M5 回放与 HTML 回放器、M6 Glicko-2 天梯图、M7 上下半场赛制与本地自测平台已完成**（M5 本轮不含视频导出）。
 > 开发在 `Dev/`；`Battle/` 是正式发布区，只放已冻结的产物。
 
 ## 一句话说明
@@ -62,6 +62,20 @@ go run ./cmd/arena replay --in replay.json --html replay.html --verify
 go run ./cmd/arena run --blue-name botA --red-name botB --turns 40 --result-json results/r1.json
 go run ./cmd/arena rate --in results --out-dir ladder-out
 ```
+
+M7 上下半场赛事（以下命令在**仓库根目录**执行；GUI 可双击 `裁判台/裁判台.bat`）：
+
+```bash
+py -3 -X utf8 裁判台/referee_desk.py --init <比赛根>
+py -3 -X utf8 裁判台/referee_desk.py --run-half <比赛根> 1 --models firefight@modelA
+py -3 -X utf8 裁判台/referee_desk.py --verify <比赛根>
+python 裁判台/test_m7.py -v           # M7 单元测试
+python 裁判台/test_m7_e2e.py          # M7 真实引擎端到端验收
+```
+
+> M7 赛制要点：两个半场都必须**所有已登记选手收卷封存后才能开赛**，但收齐后裁判台可**只勾选某一个模型只比其上半场或下半场切片**（自动复用已冻结对局，与一次全员跑完全等价）；下半场模型拿到上半场排名和按排名分配的自测积分，在本地对战平台自选对手（其他模型的上半场封存 bot）与轮次（单局回合数）自测（纯 CLI 或 `--debug` 本地 WebUI），自测返回全程结果与选手包回放器可读的回放 JSON。总分 = `w1·S下 + w2·(S下−S上)`（默认 0.8 / 0.2）。成绩采用 **SQLite + 原始 JSON + SHA-256** 三保险。详见 [Dev/PLAN.md](Dev/PLAN.md) 的 M7 章节。
+>
+> **推演想定与自选部署**：全部 20 张地图（15 比赛图 + 5 调试图）都配了参考真实冷战计划与真实地理位置制定的**推演想定**，分**争夺、攻守、反击、突破-阻截**四类；每份想定规定画在地图 SVG 上的蓝/红**初始区域多边形**和**战斗目标**（含攻守初始归属与想定胜负条件）。模型赛前通过交 **`deployment.json`** 在己方初始区域内自选每个单位的初始落位（可用 `arena scenario` 查多边形、单位 ID 并预校验；不交或部分未填由引擎在区域内自动摆位）。规则口径见 [Dev/Docs/RULES.md](Dev/Docs/RULES.md) R-1.3 / R-1.5 / R-7.2。
 
 M3 规则草案机制已经跑通：协议 v2、目标指示、电战、无人机、战机池与制空检定、多路径胜负；同种子可逐字节复现。
 `orbat`、`replay` 与 `rating`（含 `arena rate`、SVG/单文件 HTML 天梯图与 `ratings.json` 跨轮续算）已在 Go 层实现；

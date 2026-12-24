@@ -199,8 +199,12 @@ type Engine struct {
 
 	Finished bool
 	Winner   string
-	// Verdict 是触发结束的原因码（V1–V5 / C1–C3 / score）。
+	// Verdict 是触发结束的原因码（V1–V5 / C1–C3 / score / SC-ATK / SC-DEF / SC-DRAW）。
 	Verdict string
+
+	// ScenarioMode / ScenarioWin 来自推演想定：contested（空）走 R-7.2；其余按 ScenarioWin 判终局。
+	ScenarioMode string
+	ScenarioWin  *WinCondition
 
 	DefeatedEq map[string]float64
 
@@ -262,8 +266,12 @@ func NewEngine(m *Map, blue, red []*Unit, seed uint32, cfg EngineConfig) *Engine
 
 	objectives := make([]*Objective, 0, len(m.Objectives))
 	for _, o := range m.Objectives {
+		owner := o.InitialOwner
+		if owner != protocol.SideBlue && owner != protocol.SideRed {
+			owner = protocol.OwnerNeutral
+		}
 		objectives = append(objectives, &Objective{
-			ID: o.ID, Pos: o.Pos, Kind: o.Kind, Owner: protocol.OwnerNeutral,
+			ID: o.ID, Pos: o.Pos, Kind: o.Kind, Owner: owner,
 		})
 	}
 

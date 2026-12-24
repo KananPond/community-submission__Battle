@@ -13,6 +13,7 @@ import { viewFor, submitOrders, resolveTurn, visibilityOf } from './engine.js';
 import { hasIndirectCapability } from './combat.js';
 import { airCount } from './airwar.js';
 import { SCHEDULE, SCORING } from './tuning.js';
+import { evaluateScenarioWin } from './scenarioSpec.js';
 
 /**
  * @param {object} p
@@ -273,7 +274,13 @@ export function adjudicate(engine) {
     return { totals, blue, red, winner: engine.winner, verdict: engine.verdict, grade: labelOf(engine.verdict) };
   }
 
-  // ② 妥协胜利 C1 / C2
+  // ② 非争夺剧本：按想定 win_condition 判胜负
+  if (engine.scenarioMode && engine.scenarioMode !== 'contested' && engine.scenarioWin?.type === 'objective_threshold') {
+    const r = evaluateScenarioWin(engine, engine.scenarioWin);
+    return { totals, blue, red, winner: r.winner, verdict: r.verdict, grade: { code: r.verdict, label: r.label } };
+  }
+
+  // ③ 妥协胜利 C1 / C2
   const c1 = { blue: checkC1(engine, 'blue'), red: checkC1(engine, 'red') };
   const c2 = { blue: checkC2(engine, 'blue'), red: checkC2(engine, 'red') };
   const claim = (side) => c1[side] || c2[side];

@@ -39,6 +39,18 @@ func RunAndRecord(sc *sim.Scenario, in sim.MatchInput) (*File, *sim.MatchResult,
 	if in.Red != nil {
 		meta.RedBot = in.Red.Name()
 	}
+	// 记录了想定场景时，把开局落位固化进回放元数据（单位 ID → 坐标），供 Verify 精确重放
+	if sc.Map != nil && sc.Map.Scenario != nil {
+		meta.BlueDeployment = map[string][2]int{}
+		meta.RedDeployment = map[string][2]int{}
+		for _, u := range sc.Engine.Units {
+			if u.Side == protocol.SideBlue {
+				meta.BlueDeployment[u.ID] = [2]int{u.Pos[0], u.Pos[1]}
+			} else {
+				meta.RedDeployment[u.ID] = [2]int{u.Pos[0], u.Pos[1]}
+			}
+		}
+	}
 
 	f := &File{
 		FormatVersion: FormatVersion, ProtocolVersion: protocol.ProtocolVersion,

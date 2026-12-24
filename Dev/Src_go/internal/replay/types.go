@@ -44,6 +44,10 @@ type ScenarioMeta struct {
 	MaxTurns    int            `json:"max_turns"`
 	BlueBot     string         `json:"blue_bot,omitempty"`
 	RedBot      string         `json:"red_bot,omitempty"`
+	// BlueDeployment / RedDeployment 记录开局实际落位后的单位位置（engine unit ID → [col,row]），
+	// 使赛前 deployment.json 或想定初始区域摆位在 --verify 重建时逐字节重现。
+	BlueDeployment map[string][2]int `json:"blue_deployment,omitempty"`
+	RedDeployment  map[string][2]int `json:"red_deployment,omitempty"`
 }
 
 // MapData 内嵌完整地图 JSON（供 ParseMap 精确重建）和紧凑地形行（供 HTML viewer 直接画底图）。
