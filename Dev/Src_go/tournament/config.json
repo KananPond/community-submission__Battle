@@ -40,5 +40,15 @@
     "source": "../../Maps/index.json"
   },
   "rating": "glicko2",
+  "rating_config": {
+    "default_rating": 1500,
+    "default_rd": 350,
+    "default_volatility": 0.06,
+    "tau": 0.5,
+    "max_rd": 350,
+    "unit": "series",
+    "period": "batch",
+    "tier_cuts": [0.1, 0.3, 0.6]
+  },
   "note": "规则为 v0.2 草案（Dev/Docs/RULES.md），未冻结、数值待标定；地图 20 张取自真实地理数据，正式副本在 Battle/Maps"
 }

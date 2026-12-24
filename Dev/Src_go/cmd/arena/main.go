@@ -6,6 +6,8 @@
 //	arena check   自检：装备目录 + 地图 + 协议往返 + 跑三回合
 //	arena list    列出可用地图
 //	arena data    打印装备目录规模
+//	arena replay  读取回放、确定性复核并生成单文件 HTML viewer
+//	arena rate    从一组对局结果计算 Glicko-2 天梯图
 //
 // 目前只接进程内参考 bot；子进程 bot 见 --bot-blue/--bot-red（传可执行文件路径）。
 package main
@@ -21,7 +23,10 @@ import (
 
 	"firefight/internal/bots"
 	"firefight/internal/data"
+	"firefight/internal/orbat"
 	"firefight/internal/protocol"
+	"firefight/internal/rating"
+	"firefight/internal/replay"
 	"firefight/internal/sim"
 )
 
@@ -39,8 +44,12 @@ func main() {
 		cmdList()
 	case "data":
 		cmdData()
-	case "build", "plan", "rate":
-		fmt.Fprintf(os.Stderr, "%s 还没接（当前阶段只做 M2 模拟核心）\n", os.Args[1])
+	case "replay":
+		cmdReplay(os.Args[2:])
+	case "rate":
+		cmdRate(os.Args[2:])
+	case "build", "plan":
+		fmt.Fprintf(os.Stderr, "%s 还没接（尚未到对应里程碑实现范围）\n", os.Args[1])
 		os.Exit(1)
 	default:
 		usage()
@@ -49,10 +58,11 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `用法: arena <run|check|list|data> [选项]
+	fmt.Fprintln(os.Stderr, `用法: arena <run|replay|rate|check|list|data> [选项]
 
   run     打一局
           --map <id>        地图 id（默认 c01-burghaun）
+          --map-dir <dir>   自定义地图目录（缺省用内置 Maps）
           --blue <CN|US|RU> 蓝方来源国（默认 CN）
           --red  <CN|US|RU> 红方来源国（默认 RU）
           --seed <n>        随机种子（默认 20261204）
@@ -60,6 +70,29 @@ func usage() {
           --verbose         逐条打印交火事件
           --bot-blue <exe>  蓝方用子进程 bot
           --bot-red  <exe>  红方用子进程 bot
+          --blue-name <id>  蓝方参赛身份标签（用于结果 JSON / 回放元数据）
+          --red-name <id>   红方参赛身份标签
+          --orbat-blue <json> 蓝方自定义 orbat.json（未给则用 --blue 国家编成）
+          --orbat-red  <json> 红方自定义 orbat.json（未给则用 --red 国家编成）
+          --blue-level <档>  内置蓝方基准档位 medium|strong（默认 medium）
+          --red-level  <档>  内置红方基准档位 medium|strong（默认 medium）
+          --record <json>   录制自包含回放 JSON（快照 + 事件 + 双方实际 Orders）
+          --result-json <json> 输出本局机器可读结果（供 arena rate）
+  replay  回放与可视化（不做视频导出）
+          --in <json>       回放 JSON 路径（必填）
+          --html <html>     输出单文件 HTML viewer（默认同名 .html）
+          --verify          用记录的 Orders 确定性重算并逐帧复核
+          --no-html         只做加载/复核，不生成 HTML
+  rate    Glicko-2 评分与天梯图（R-7.7 / R-1.5）
+          --in <路径>       结果 JSON/JSONL/目录/回放，可重复；也可放位置参数
+          --out-dir <目录>  输出目录（默认 ladder-out）
+          --state <json>    上一轮 ratings.json（多 rating period 续算）
+          --unit <对象>     series（小系列，默认）| match（单局）
+          --period <周期>   batch（整批统一，默认）| sequential（逐条）
+          --tiers <模式>    quantile（默认）| off
+          --tier-cuts <列表> S/A/B 结束累计分位（默认 0.1,0.3,0.6）
+          --strict-complete 小系列不是 2 局时报错
+          --tau <n>         Glicko-2 系统常数（默认 0.5）
   check   自检
   list    列出地图
   data    打印装备目录规模`)
@@ -68,6 +101,7 @@ func usage() {
 func cmdRun(args []string) {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	mapID := fs.String("map", "c01-burghaun", "地图 id")
+	mapDir := fs.String("map-dir", "", "自定义地图目录（缺省用内置 Maps）")
 	blue := fs.String("blue", "CN", "蓝方来源国")
 	red := fs.String("red", "RU", "红方来源国")
 	seed := fs.Uint("seed", 20261204, "随机种子")
@@ -75,13 +109,33 @@ func cmdRun(args []string) {
 	verbose := fs.Bool("verbose", false, "逐条打印事件")
 	botBlue := fs.String("bot-blue", "", "蓝方子进程 bot 可执行文件")
 	botRed := fs.String("bot-red", "", "红方子进程 bot 可执行文件")
+	orbatBluePath := fs.String("orbat-blue", "", "蓝方自定义 orbat.json 路径")
+	orbatRedPath := fs.String("orbat-red", "", "红方自定义 orbat.json 路径")
+	blueLevel := fs.String("blue-level", "medium", "内置蓝方基准档位 medium|strong")
+	redLevel := fs.String("red-level", "medium", "内置红方基准档位 medium|strong")
+	recordPath := fs.String("record", "", "录制自包含回放 JSON 到指定路径")
+	resultJSONPath := fs.String("result-json", "", "输出本局机器可读结果 JSON（供 arena rate 使用）")
+	blueName := fs.String("blue-name", "", "蓝方参赛身份标签（默认：子进程文件名或 档位-国家）")
+	redName := fs.String("red-name", "", "红方参赛身份标签")
 	_ = fs.Parse(args)
+
+	blueOrbatDoc, err := loadOrbatFlag(*orbatBluePath)
+	if err != nil {
+		fatal(fmt.Errorf("读取蓝方 ORBAT 失败：%w", err))
+	}
+	redOrbatDoc, err := loadOrbatFlag(*orbatRedPath)
+	if err != nil {
+		fatal(fmt.Errorf("读取红方 ORBAT 失败：%w", err))
+	}
 
 	sc, err := sim.CreateScenario(sim.ScenarioConfig{
 		MapID:       *mapID,
+		MapDir:      *mapDir,
 		BlueCountry: up(*blue),
 		RedCountry:  up(*red),
 		Seed:        uint32(*seed),
+		BlueOrbat:   blueOrbatDoc,
+		RedOrbat:    redOrbatDoc,
 	})
 	if err != nil {
 		fatal(err)
@@ -90,16 +144,29 @@ func cmdRun(args []string) {
 
 	fmt.Printf("地图 %s（%s） · %s vs %s · 种子 %d\n",
 		sc.Config.MapID, e.Map.Name, sc.Config.BlueCountry, sc.Config.RedCountry, *seed)
-	fmt.Printf("编成 蓝 %d / 红 %d 个单位\n\n", countSide(e, protocol.SideBlue), countSide(e, protocol.SideRed))
+	fmt.Printf("编成 蓝 %d / 红 %d 个单位\n", countSide(e, protocol.SideBlue), countSide(e, protocol.SideRed))
+	for _, side := range []string{protocol.SideBlue, protocol.SideRed} {
+		if s, ok := sc.OrbatSummary[side]; ok {
+			fmt.Printf("ORBAT %s  %s\n", sideLabel(side), s.FormatSummary())
+		}
+	}
+	fmt.Println()
 
-	blueCmd, err := makeCommander(protocol.SideBlue, *botBlue)
+	blueLabel := participantLabel(*blueName, *botBlue, *blueLevel, up(*blue))
+	redLabel := participantLabel(*redName, *botRed, *redLevel, up(*red))
+	if *resultJSONPath != "" && blueLabel == redLabel {
+		fatal(fmt.Errorf("蓝红参赛身份相同（%s），无法进入天梯；请用 --blue-name/--red-name 区分", blueLabel))
+	}
+	blueRaw, err := makeCommander(protocol.SideBlue, *botBlue, *blueLevel, blueLabel)
 	if err != nil {
 		fatal(err)
 	}
-	redCmd, err := makeCommander(protocol.SideRed, *botRed)
+	redRaw, err := makeCommander(protocol.SideRed, *botRed, *redLevel, redLabel)
 	if err != nil {
 		fatal(err)
 	}
+	blueCmd := namedCommander{Commander: blueRaw, name: blueLabel}
+	redCmd := namedCommander{Commander: redRaw, name: redLabel}
 	defer func() { _ = blueCmd.Close() }()
 	defer func() { _ = redCmd.Close() }()
 
@@ -115,16 +182,43 @@ func cmdRun(args []string) {
 		}
 	}
 
-	res, err := sim.RunMatch(sim.MatchInput{
+	matchIn := sim.MatchInput{
 		Engine:   e,
 		Blue:     blueCmd,
 		Red:      redCmd,
 		MaxTurns: *turns,
 		OnTurn:   func(s sim.TurnSummary) { fmt.Println(turnLine(s)) },
 		OnEvent:  onEvent,
-	})
+	}
+	var res *sim.MatchResult
+	if *recordPath != "" {
+		var rec *replay.File
+		rec, res, err = replay.RunAndRecord(sc, matchIn)
+		if err == nil {
+			err = replay.SaveFile(*recordPath, rec)
+		}
+		if err == nil {
+			fmt.Printf("回放已保存 %s（%d 回合快照 + 初始帧）\n", *recordPath, len(rec.Turns))
+		}
+	} else {
+		res, err = sim.RunMatch(matchIn)
+	}
 	if err != nil {
 		fatal(err)
+	}
+	if *resultJSONPath != "" {
+		mr := rating.MatchRecord{
+			Version: 1, MapID: sc.Map.ID, MapName: sc.Map.Name, Seed: uint32(*seed),
+			Blue: blueLabel, Red: redLabel, Winner: res.Winner, Verdict: res.Verdict,
+			GradeCode: res.Grade.Code, GradeLabel: res.Grade.Label,
+			Remaining: rating.FloatPair{Blue: res.Remaining.Blue, Red: res.Remaining.Red},
+			Totals:    rating.FloatPair{Blue: res.Totals.Blue, Red: res.Totals.Red},
+			Turns:     res.Turns, Finished: res.Finished, Replay: *recordPath,
+		}
+		if err := rating.SaveMatchRecord(*resultJSONPath, mr); err != nil {
+			fatal(err)
+		}
+		fmt.Printf("结果 JSON 已写入 %s（蓝参赛=%s 红参赛=%s）\n", *resultJSONPath, blueLabel, redLabel)
 	}
 	elapsed := time.Since(start)
 
@@ -346,6 +440,52 @@ func sampleState() *protocol.State {
 	}
 }
 
+func cmdReplay(args []string) {
+	fs := flag.NewFlagSet("replay", flag.ExitOnError)
+	inPath := fs.String("in", "", "回放 JSON 路径（必填）")
+	htmlPath := fs.String("html", "", "输出单文件 HTML viewer 路径（默认同名 .html）")
+	verify := fs.Bool("verify", false, "用记录的 Orders 做确定性重算复核")
+	noHTML := fs.Bool("no-html", false, "只加载/复核，不生成 HTML")
+	_ = fs.Parse(args)
+	if *inPath == "" {
+		fatal(fmt.Errorf("replay 需要 --in <回放.json>（用 -h 查看帮助）"))
+	}
+
+	f, err := replay.LoadFile(*inPath)
+	if err != nil {
+		fatal(err)
+	}
+	fmt.Printf("回放 %s：地图 %s · 蓝 %s / 红 %s · 种子 %d · %d 回合 / %d 帧\n",
+		*inPath, f.Map.ID, f.Scenario.BlueCountry, f.Scenario.RedCountry, f.Scenario.Seed,
+		f.Outcome.Turns, len(f.Turns)+1)
+
+	if *verify {
+		vr := replay.Verify(f)
+		if !vr.OK {
+			fatal(fmt.Errorf("确定性复核未通过（mismatch_frame=%d，已查 %d 帧）：%s", vr.MismatchFrame, vr.CheckedFrames, vr.Reason))
+		}
+		fmt.Printf("确定性复核通过：%d 帧（含初始帧）逐帧哈希一致，终局判定一致\n", vr.CheckedFrames)
+	}
+
+	if !*noHTML {
+		out := *htmlPath
+		if out == "" {
+			out = defaultHTMLPath(*inPath)
+		}
+		if err := replay.SaveHTML(out, f); err != nil {
+			fatal(err)
+		}
+		fmt.Printf("单文件查看器已生成：%s（可直接用浏览器离线打开）\n", out)
+	}
+}
+
+func defaultHTMLPath(in string) string {
+	if strings.EqualFold(filepath.Ext(in), ".json") {
+		return strings.TrimSuffix(in, filepath.Ext(in)) + ".html"
+	}
+	return in + ".html"
+}
+
 func cmdList() {
 	dir := sim.DefaultMapsDir()
 	maps, err := sim.ListMaps(dir)
@@ -366,16 +506,57 @@ func cmdData() {
 	fmt.Printf("权威来源：%s\n", cat.Source)
 }
 
-func makeCommander(side, exe string) (sim.Commander, error) {
+func loadOrbatFlag(path string) (any, error) {
+	if path == "" {
+		return nil, nil
+	}
+	return orbat.LoadDoc(path)
+}
+
+// namedCommander 在不改变 bot 行为的前提下覆盖 Name()（用于回放元数据的稳定参赛身份）。
+type namedCommander struct {
+	sim.Commander
+	name string
+}
+
+func (n namedCommander) Name() string { return n.name }
+
+func participantLabel(explicit, exe, level, country string) string {
+	if strings.TrimSpace(explicit) != "" {
+		return strings.TrimSpace(explicit)
+	}
+	if exe != "" {
+		base := filepath.Base(exe)
+		if ext := filepath.Ext(base); ext != "" {
+			base = strings.TrimSuffix(base, ext)
+		}
+		if base != "" && base != "." {
+			return base
+		}
+	}
+	if level == "" || level == "simple" {
+		level = "medium"
+	}
+	return level + "-" + strings.ToUpper(country)
+}
+
+func makeCommander(side, exe, level string, names ...string) (sim.Commander, error) {
 	if exe == "" {
-		return bots.NewSimple(side), nil
+		if level == "simple" {
+			level = "medium"
+		}
+		return bots.NewBenchmark(side, level)
 	}
 	abs, err := filepath.Abs(exe)
 	if err != nil {
 		return nil, err
 	}
+	name := participantLabel("", exe, level, side)
+	if len(names) > 0 && strings.TrimSpace(names[0]) != "" {
+		name = names[0]
+	}
 	return bots.NewProcess(bots.ProcessOptions{
-		Name: side + "-bot", Command: abs, Timeout: 8 * time.Second,
+		Name: name, Command: abs, Timeout: 8 * time.Second,
 	})
 }
 

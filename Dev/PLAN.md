@@ -12,8 +12,10 @@
 | M1 接口与数据地基 | ✅ 完成 | Go 与 JS 各一份，字段一致；`catalog.json` 逐字节对拍 |
 | M2 模拟核心 | ✅ 完成 | 四相位、C2、迷雾、战斗、解体、间瞄、友伤全部落地；60 局零失败 |
 | M3 裁判与 bot 运行 | 🚧 进行中 | 规则草案机制（v0.11，含 v0.12 对空修正）已在 JS 与 Go 两侧落地；子进程 bot 已能跑（`internal/bots`），`internal/judge` 的判罚与复核未接 |
-| M4 编制与平衡 | 🚧 进行中 | JS 层已完成（ORBAT 校验 / 混编 / 基准 bot×2）；Go 层 `internal/orbat` 未动 |
-| M5–M8 | ⬜ 未开始 | 回放 / 天梯 / 赛事 / 选手包 |
+| M4 编制与平衡 | ✅ 完成 | JS 与 Go 两侧均已完成 ORBAT 校验、混编接入与基准 bot×2；预算/单类上限等 TBD 数值仍留 M7 标定 |
+| M5 回放与可视化 | ✅ 完成（范围有调整） | `internal/replay`、确定性复核、`arena replay` 与独立单文件 HTML/SVG viewer 已完成；**视频导出按 2026-12-23 决议移出本期范围** |
+| M6 评分与天梯 | ✅ 完成 | Go `internal/rating`（Glicko-2 + R-1.5 小系列 + 状态续算）与 `arena rate` 已实现，产出 JSON / SVG / 单文件 HTML 天梯图；M7 赛程生成未做 |
+| M7–M8 | ⬜ 未开始 | 赛事与数值标定 / 选手包与首场试跑 |
 
 **两条实现的定位**：`Exp_js/` 是**可执行的规则说明书**——改一行就见效，用来试错和标定；
 `Src_go/` 是**交付物**——按前者的验证结果重写，两者同种子下统计对齐（射击 91 vs 92、击毁 13 vs 13、胜负 29:31 vs 29:31）。
@@ -35,7 +37,7 @@
 - `internal/sim`：六角地图与地形、LOS、侦察/点亮、单位/武器、直射+穿甲(朝向)、压制、士气/凝聚力、步兵班解体、机会射击、间瞄、空袭、防空、C2 延迟、**友伤**（七类触发源，见 [../Docs/FRIENDLY_FIRE.md](../Docs/FRIENDLY_FIRE.md)）。
 - 固定步长 + 种子随机，保证确定性。
 - 验收：同种子同输入 → 结果一致；一局能从开始跑到结束。
-- **已验收**：`go test ./...` 39 项通过；20 张图 × 3 组对阵 = 60 局零失败；同种子快照逐字节一致。
+- **已验收**：同种子快照逐字节一致；20 张地图 × 3 组对阵 = 60 局零失败。
 
 ## M3 裁判与 bot 运行
 
@@ -46,58 +48,122 @@
 - **已完成的部分**：`internal/bots` 的进程内参考 bot 与子进程适配器（含超时与帧对齐）、`workspace/bot` 模板 bot、`arena check`。
   `internal/judge` 仍是桩——判罚规则、用时统计、确定性复核的记录与仲裁还没写。
 - **规则草案机制（v0.11 + v0.12）已落地**：协议 v2、L1/L2 目标指示与禁盲打、反炮兵捕获、电战、无人机、战机池与制空检定、
-  拔雷达、对空、V1–V5 / C1–C3 / 终局计分，JS 与 Go 两侧一致（JS 165 项测试 + `scripts/check.js`、Go 62 项 `go test ./...` 全通过）；
-  地图同步换成 150×150 / 15km 的 20 张图。v0.12 修对空裁决的目标选择（敌方优先）与名额（友军裁决不占名额）。
+  拔雷达、对空、V1–V5 / C1–C3 / 终局计分，JS 与 Go 两侧一致；地图为 150×150 / 15km 的 20 张图。v0.12 修对空裁决的目标选择与名额。
   决议与落地状态见 [Docs/DRAFT-CONFLICTS.md](Docs/DRAFT-CONFLICTS.md)。
+- **M5 可为 M3 复核链复用的能力**：回放文件已记录双方实际 `Orders` 与逐帧快照哈希，`replay.Verify` 能做确定性重算复核；但超时/崩溃判罚本身仍需 `internal/judge` 实现。
 
-## M4 编制与平衡
+## M4 编制与平衡（已完成）
 
-- `internal/orbat`：`orbat.json` 解析/校验（预算、单类/单型号上限、强制要素、连排编组）。
-- 混编惩罚：全局战备乘数 `M=(F−1)(1+βR)`、`K=max(K_floor,1−m·M)`。
+- `internal/orbat`：`orbat.json` 解析/校验（预算、单类/单型号上限、强制要素、连/排编组）与混编惩罚 `M=(F−1)(1+βR)`、`K=max(K_floor,1−m·M)`。
 - 基准 bot ×2（中等 / 强）。
 - 验收：非法编制被拒；合法编制可入场；两档基准有区分度。
-- **已完成（仅 JS 层 `Dev/Exp_js`）**：
-  - `src/sim/orbat.js`：`validateOrbat`（结果始终是数据）/ `compileOrbat`（非法抛带明细异常）/ `computeMixed`；校验版本、预算、100 单位上限、五类数量与造价上限、单型号 `available`、营部 1 个、每连 1 个连部、至少 1 补给车、至少 1 侦察、最低步兵比例、探测组 ≤ 干扰组、连排编组引用/重复/跨连，以及禁止 `deployment`/`pos`/`hex`/`deploy`；无人机平台只能进 `uav_stock`（计预算/单型号/来源国，不计 100 单位上限，造价归 recon 类）。
-  - `src/sim/tuning.js`：冻结 `ORBAT`（`maxUnits=100`、`budgetUsd=1.2e8`、`minInfantryRatio=0.25`、五类 `classCaps`，后三项标 TBD）与 `MIXED`（`m=0.08, β=2, floor=0.6`，规则值）。
-  - `src/sim/scenario.js`：三国内置 `ROSTERS` 转为 `rosterOrbat()` 走同一套校验，支持自定义 `blueOrbat` / `redOrbat` 与直接传 `map`；`engine.js` 按每方 `mixed` 写入 `engine.mixed` 与单位 `k`（命中率 ×K；`K<0.8` 时 C2 延迟 +1）。
-  - `src/bots/benchmark.js`：`createBenchmarkBot({side, level})` / `createMediumBot` / `createStrongBot`。中等档复用 `simple.js`；强档集中夺控 `core`（判定区分散落点、行军/战斗姿态）、连部 6 格 standoff、建筑群隐蔽与按威胁方向的待机射界、炮兵/空袭情报过滤与价值排序、补给缺弹排序、无人机前出侦察。
-  - 验收：`test/orbat.test.js` 8 项 + `test/benchmark.test.js` 5 项，全量 `node --test` 165 项通过、`scripts/check.js` 通过；同国对称图（40×40 开阔 / 61×61 开阔 / 61×61 中心建筑群）强档 vs 中等档双向各 5 个种子共 30 局，强档 30/30 胜；正式用例还覆盖 40×40 交换强/中边各一局（强档 6 / 19 回合提前 V4 获胜）。
-  - **未做**：Go 层 `internal/orbat`、Go 基准 bot 与 M7 的数值标定尚未开始；`ORBAT` 中的预算 / 单类上限 / 最低步兵比例仍是 TBD 暂定值。
+- **JS 参考层（`Dev/Exp_js`）**：
+  - `src/sim/orbat.js`、`tuning.js`、`scenario.js`：完整 ORBAT 校验、混编乘数、内置 `ROSTERS` 与自定义 `blueOrbat` / `redOrbat` 装配；无人机平台只能进 `uav_stock`，计预算/单型号/来源国和 recon 类造价，不计 100 单位数量上限。
+  - `src/bots/benchmark.js`：中等复用 `simple.js`；强档集中夺控 `core`、连部 standoff、建筑群隐蔽与射界、情报过滤与价值排序、补给缺弹排序、无人机前出侦察。
+- **Go 交付层（`Dev/Src_go`，本轮补齐）**：
+  - `internal/orbat/orbat.go`：`Validate`（返回结构化 `Result`）/ `Compile`（返回带 `Errors` 明细的 `*CompileError`）/ `ComputeMixed` / `LoadDoc` / `DefaultLimits`。支持 `[]byte`、`*orbat.Doc`、`map[string]any` 等输入并保留字段类型错误与 `$` 路径；单位 `pos`/`hex`/`deploy` 与根字段 `deployment` 一律拒绝（R-6.1）。
+  - 与 JS 对拍：`internal/orbat/testdata/parity_cases.json` 由 JS `validateOrbat` 生成 **65 组**合法/非法与限额覆盖用例，Go 对拍 OK、错误码与字段路径、单位/造价/无人机/来源国/混编摘要全部通过。
+  - 场景与引擎接入：`sim.RosterOrbat` 把三国内置编成走同一套 `orbat.Compile`；`ScenarioConfig` 支持 `Map`（直接传地图对象）、`BlueOrbat` / `RedOrbat`（非法在装配前拒绝）；`cfg` 中保存规范化后的 ORBAT 文档供无外部路径重放。
+  - 混编对齐：ORBAT 预算、单位上限、最低步兵比例、五类 `classCaps` 暂沿用 JS 的 TBD 值（如预算 1.2 亿美元、100 单位、最低步兵比例 0.25）。`EngineConfig.Mixed` 接收 ORBAT 编译结果，修正了旧 Go `applyMixedMultiplier` 只统计上图单位来源国、漏掉 `uav_stock` 来源国的问题；命中率 ×K 与 `K<0.8` C2 延迟 +1 联动保持生效。
+  - 场景指针修正：`Scenario.Blue/Red` 改为指向 `Engine.Units` 中实际生效的单位，不再返回 `NewEngine` 深拷前的旧切片（旧切片不会带上运行期写入的 K 等状态）。
+  - 基准 bot：`internal/bots/benchmark.go` 提供 `NewBenchmark(side, level)`、`NewMediumBot`（复用 `SimpleBot`）、`NewStrongBot`。强档按 JS 策略移植，并实现了按移动力代价的 Dijkstra 代价场寻路。
+  - 测试与区分度：强档定向战术单测覆盖核心点分散、行军/战斗切换、连部 6 格 standoff、建筑群隐蔽与射界、无人机前出、情报过期/失效/友伤过滤与补给排序；40×40 正式双向换边（seed 20261204）强档两侧均提前获胜且整帧结构错误为 0。另测 3 种合成地形 ×5 种子 × 换边共 30 局：开阔对称场 20/20 强档提前胜；**已知短板**：自造的 61×61 中心 5×5 密集 `U` 建筑场仅 2/10（同套参数在 JS 侧也非 30/30，说明原 30/30 依赖特定地图几何），密集城区战术与参数标定留后续处理，不虚报为 30/30。
+  - CLI：`arena run` 支持 `--orbat-blue <json>` / `--orbat-red <json>`、`--blue-level medium|strong` / `--red-level medium|strong`（以及 `--map-dir <dir>` 方便跑自定义测试图）。规则 TBD 参数仍待 M7 用基准 bot 标定。
 
-## M5 回放与可视化
+## M5 回放与可视化（已完成；视频导出按决议调整）
 
 - `internal/replay`：记录/重放。
-- viewer：Ebitengine 或 web（SVG/HTML），逐回合播放。
-- 验收：能回放任意一局并导出视频素材。
+- viewer：web（SVG/HTML），逐回合播放。
+- **本期验收口径（按 2026-12-23 本次推进决议调整）**：能回放任意一局（离线、免 bot 逐回合可视化）并通过确定性重算复核。**原「导出视频素材」本轮不做**，不计入本期已完成项；若后续恢复 MP4/PNG 序列导出，另行排期实现。
 
-## M6 评分与天梯
+### 已交付内容
+
+- **回放格式（`format_version=1`）**：单个自包含 JSON 文件内嵌：
+  - 场景元信息、双方规范化 `ORBAT` 文档、完整地图 `raw` JSON 与紧凑地形/道路行字符串（换工作目录也不依赖 `map_dir`）；
+  - 第 0 帧初始快照 + 每个已结算回合的全量单位快照（含已毁状态、弹药、补给、电战、无人机、pending/active、K）、目标点归属、烟幕、每方 `Sight` 接触与 `Intel`（不含对玩家隐藏的 TruePos/偏差真值）、战机池与雷达状态、当前计分、结算事件；
+  - 每回合实际交给 `SubmitOrders` 的蓝/红 `Orders`（经过与 `RunMatch` 相同的空值兜底）、提交回执与摘要，以及每帧稳定内容 SHA-256 `digest`。
+- **无侵入录制**：`sim.MatchInput` 新增可选回调 `AfterTurn(e, TurnTrace)`（在 `ResolveTurn` 和 `OnTurn` 后调用）。`replay.RunAndRecord(sc, in)` 通过它录制，**不额外调用非 skipTerrain 的 `ViewFor`**，因此不会推进 `terrainSent` 基线。测试已验证：录制前后 bot 收到的每一帧 `State` 与终局快照完全一致。
+- **存取与复核**：`SaveFile`（临时文件 + rename 原子写入，同种子两次录制逐字节相同）、`LoadFile` / `Parse` / `ValidateBasic` / `FrameAt`；`Verify` 先检查每帧内容哈希（防篡改/损坏），再用内嵌地图与 ORBAT 重建场景、以记录 `Orders` 逐回合重算，比对每一帧与终局 `Outcome`。
+- **独立性验证**：用真实子进程 bot（编译 `workspace/bot`）录制的回放，在移走 bot 可执行文件后仍可免 bot 播放并通过 `replay.Verify`。JS 侧 M5 未另做一套实现——M5 按 `Src_go` 为交付物的定位落在 Go 层。
+- **命令行**：
+  ```bash
+  cd Dev/Src_go
+  # 打一局并录制（可叠加 --orbat-blue / --bot-blue / --blue-level 等参数）
+  go run ./cmd/arena run --map c01-burghaun --blue CN --red US --turns 40 --record replays/m1.json
+
+  # 加载、用记录的 Orders 确定性重算复核，并生成单文件 HTML
+  go run ./cmd/arena replay --in replays/m1.json --html replays/m1.html --verify
+
+  # 只做复核，不生成 HTML（复核失败退出码非零）
+  go run ./cmd/arena replay --in replays/m1.json --verify --no-html
+  ```
+- **单文件 HTML/SVG viewer（`internal/replay/viewer.go`）**：内嵌数据、CSS 和原生 JS，零外部依赖，离线双击即可打开；也可点「打开 JSON」换载另一份回放文件（校验 `format_version`）。
+  - 播放/暂停、0.5–8× 倍速、逐回合步进、首末帧、滑块与帧号跳转、点击比分曲线跳回合、键盘快捷键（Space、←/→、Home/End、1/2/3 切视角、F 聚焦战区）；
+  - 全知导演 / 蓝方迷雾 / 红方迷雾三种视角：蓝/红视角只画本方单位、`Sight` 敌方接触（含 `last_known` 虚线幽灵）和本方情报，不泄露隐藏单位的弹药/人数或敌方命令路径；接触详情也只展示观测信息；
+  - 战术图层：射击命中/未中连线、间瞄/空袭落点圈、混战圈、烟幕、目标点归属、可选命令路径与情报标记；点击目标点标签快速跳转；
+  - 150×150 大地图可读性：静态 2.25 万六角格按地形类别合并成少量 `<path>`，使用无缝平顶正六角几何；支持滚轮缩放、拖拽平移、小地图跳转与「聚焦战区」，无头 Edge 截图与 DOM 运行时已验证（全知、蓝方迷雾、详情页均无 fatal 错误）；
+  - 侧栏包含比分与曲线、回合统计、可筛选/搜索事件流、可见算子列表、选中详情、终局 R-7.4 分项对账与阶段报告；
+  - 支持 URL 参数分享视图状态：`?frame=5&persp=blue&focus=1&select=<unit-id>&tab=detail`。
+- **演示产物（不入库）**：本地运行后可放在已 gitignore 的 `Dev/Src_go/workspace/replays/`。本轮回放演示 `m5-demo.json` / `m5-demo.html` 来自 40×40 对称图、双方 medium、seed=7 的 40 回合实录（含 139 次直射、4 次间瞄、16 次击毁），41 帧全部通过 `Verify`。
+
+## M6 评分与天梯（已完成）
 
 - `internal/rating`：Glicko-2 更新；天梯图数据（排序、RD、可选 S/A/B/C 分档）。
 - `cmd/arena rate`。
 - 验收：一组对局结果 → 产出天梯图。
 
+### 交付与验收结果（2026-12-23）
+
+- **Glicko-2 核心（`internal/rating/glicko2.go`）**：纯 Go 实现、零第三方依赖（尺度常数 173.7178）。测试对拍 Mark E. Glickman 官方论文 4 人完整向量：玩家 A 由 `1500 / RD 200 / σ 0.06` 更新后得到 `rating=1464.05067`、`RD=151.51652`、`σ=0.05999598`，其余 B/C/D 三人同样吻合；覆盖同分平局、无比赛 RD 增长与 `MaxRD` 封顶、非法参数/自我对局拒绝、批次内输入乱序结果逐位不变。
+- **本期用户确认的口径（已写入 [Docs/RULES.md](Docs/RULES.md) R-7.7 暂定实现说明）**：
+  - `--unit series`（默认）：按 `(map_id, 无序参赛身份对)` 汇总小系列；系列内部胜 `1` / 平 `0.5` / 负 `0`，先比累计胜利分，平分比两局总剩余战力，再平则系列平局；系列胜平负以 `1 / 0.5 / 0` 输入 Glicko。`--unit match` 直接按单局计。单局胜平负取规则终局 `Winner`（不拿 R-7.4 总分反推，兼容 V/C 非计分胜利）。组内局数不等于 2 时默认记 `Complete=false` 警告，`--strict-complete` 拒绝。
+  - `--period batch`（默认）：整批作为一个 rating period 同时更新，结果与输入顺序无关，未参赛者 RD 按 σ 增长且不超过 `MaxRD`；`--period sequential` 逐条更新且只更新当局两方（顺序敏感，其他玩家 RD 不变）。
+  - 默认参数：初始 `rating=1500`、`RD=350`、`σ=0.06`、`τ=0.5`、`MaxRD=350`；95% 置信区间 = `rating ± 1.96×RD`。
+  - 分档默认 `10% / 20% / 30% / 40%`：排序按评分降序（同分看 RD 升序、ID 升序），累计分位边界用 `ceil(cut×N)`，其余为 C；`--tiers off` 关闭，`--tier-cuts` 自定义三个递增累计分位。
+- **结果生产与输入**：
+  - `arena run` 新增 `--result-json <json>`、`--blue-name` / `--red-name` 稳定参赛身份；回放 `Scenario.BlueBot/RedBot` 也通过 `namedCommander` 写入同一稳定标签。子进程 bot 默认标签改为可执行文件名去扩展名（不再蓝红都叫 `blue-bot` / `red-bot`），内置 bot 默认 `档位-国家`。
+  - `arena rate` 的 `--in`（可重复，也接受位置参数）支持单局 JSON、`MatchRecord` 数组、`{matches:[...]}` / `{results:[...]}` 包装、JSONL、目录（非递归，自动跳过 `ratings.json` / `ladder.json`）以及 M5 回放 JSON。支持 `--state` 读取上一轮 `ratings.json` 续算（生涯 Games/Legs/W/D/L 累加）。
+- **输出四件套（`internal/rating.SaveEvaluation`）**：`ratings.json`（下一 period 续算状态与参数）、`ladder.json`（排序、RD、95% CI、Δ分、分档、战绩、小系列对账与警告）、`ladder.svg`（纯矢量点估计 + 95% CI 误差棒天梯图，无外部依赖）、`index.html`（内嵌 SVG 与数据的单文件交互报告，支持搜索、按档筛选、显示/隐藏分档、下载 JSON/SVG、展开小系列各局）。
+- **CLI 示例**：
+  ```bash
+  cd Dev/Src_go
+  # 用明确的参赛身份输出结果（同一名 bot 换边两局都保持同一个 label）
+  go run ./cmd/arena run --map m1 --blue-name botA --red-name botB --seed 101 --result-json results/r1.json
+  go run ./cmd/arena run --map m1 --blue-name botA --red-name botB --seed 102 --result-json results/r2.json
+
+  # 默认小系列 + 整批 period + S/A/B/C 分档 → JSON / SVG / HTML / 续算状态
+  go run ./cmd/arena rate --in results --out-dir ladder-out
+
+  # 严格按单局 + 顺序更新 + 关闭分档 + 自定义 τ
+  go run ./cmd/arena rate --in results --unit match --period sequential --tiers off --tau 0.6 --out-dir ladder-alt
+  ```
+- **端到端实测**：4 个参赛配置（alpha/beta/gamma/delta）在同一自定义图上做循环赛、每对换边两局共 **12 局真实引擎对局**。默认 series/batch 结果：`alpha 1799.63 [S]`、`delta 1599.88 [A]`、`gamma 1400.12 [B]`、`beta 1200.37 [C]`（RD 均约 `227.74`）；同时验证了 `match/sequential/tiers off`、第二轮 `--state` 续算（条目/局数翻倍）、直接读取回放 JSON 出榜、两个不同文件名子进程 bot 身份与本地 gitignore 产物。HTML 经脚本语法检查和无头 Edge 运行时 DOM 与截图验证（4 行榜单、SVG 图和 6 组小系列卡片全部渲染）。
+- **边界说明**：M6 按 PLAN 在 Go 交付层完成，**不负责 M7 的赛程生成/编排**；`arena rate` 只消费已有对局结果。`裁判台/` 的 Python 后端骨架仍是占位，本轮未把 Python `glicko2_update_period` / `series_outcome` 桩强行接入（后续裁判台后端接入时可直接调 `arena run --result-json` 与 `arena rate`）。
+
 ## M7 赛事与标定
 
 - `tournament`：赛程生成、循环赛、换边、多地图。
-- 标定：用基准 bot 自动对战标定数值/系数（β、m、K_floor、预算、上限、回合数）。
+- 标定：用基准 bot 自动对战标定数值/系数（β、m、K_floor、预算、上限、回合数，以及 ORBAT 预算/单类上限/最低步兵比例等 TBD 值）。
 - 验收：跑完一届小规模循环赛并出榜。
 
 ## M8 选手包与首场试跑
 
 - 打包 `workspace/`、prompt、开赛/收卷/评分脚本（参照 MOBA / WoD）。
 - 首场：邀请 N 个模型限时试跑。
-- 验收：真实模型交卷 → 循环赛 → 天梯图 → 回放/视频。
+- 验收：真实模型交卷 → 循环赛 → 天梯图 → 回放可视化（回放能力已就绪；若届时需要视频素材再补导出器）。
 
 ## 待标定清单
 
-承接 DESIGN.md §13：系数、单类上限、预算（USD）、回合数与阶段划分、空袭/防空、地形比例、单位造价（USD）与可用量。
+承接 DESIGN.md §13：系数、单类上限、预算（USD）、回合数与阶段划分、空袭/防空、地形比例、单位造价（USD）与可用量、ORBAT 最低步兵比例。
 
 ## 风险
 
 - 严格同档下纯中国编成纸面偏弱，可能没人选中国（标定后视数据微调造价，不改原则）。
 - 中国外贸数据置信度偏低，需持续补源。
 - 营级全单位 WEGO 对 bot 负荷大：限时 90~120 分钟并给足算力。
+- 150×150 大地图在现有 simple / strong 基准下前中期接触较慢，回放时长偏长；正式赛事地图/回合数与 bot 战术标定需在 M7 一并观察。
+- M3 `internal/judge` 尚未接入超时/崩溃判罚编排；`裁判台` 后端仍是框架占位（本轮 viewer 按决议做成独立 HTML，未强绑裁判台 GUI）。
 
 ## 建议顺序
 
-`M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8`；其中 M2 模拟核心与 M4 装备/编制数据可并行准备。
+`M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8`。当前 M4、M5（不含视频导出）、M6 已落地；下一步自然是 M7 赛事与标定（可直接用 `arena run --result-json` + `arena rate` 跑循环赛出天梯），或回头补 M3 `judge` 判罚链与 Python 裁判台后端对接。

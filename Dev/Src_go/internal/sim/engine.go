@@ -94,6 +94,14 @@ type RadarConfig struct {
 	Camouflaged bool
 }
 
+// MixedInfo 是一方混编战备乘数的构成（R-6.3）。
+type MixedInfo struct {
+	F float64 `json:"F"`
+	R float64 `json:"R"`
+	M float64 `json:"M"`
+	K float64 `json:"K"`
+}
+
 // EngineConfig 是想传给引擎的全部外部参数。
 type EngineConfig struct {
 	// AirControl 是制空归属（R-4.5）：contested / blue / red。
@@ -106,6 +114,8 @@ type EngineConfig struct {
 	// UavCatalog 是型号 id → catalog 条目，放飞时要还原域 / 传感器 / 机动。
 	UavCatalog map[string]*data.Platform
 	Catalog    *data.Catalog
+	// Mixed 是 ORBAT 校验后预先算好的每方混编参数（F 含无人机库存来源国）；缺省按上图单位现算。
+	Mixed map[string]MixedInfo
 }
 
 // InitialCount 是开局快照：胜负判定与 C1/C2 的「初始值」都拿它当分母。
@@ -180,6 +190,8 @@ type Engine struct {
 	UavStock   map[string]map[string]int
 	UavCatalog map[string]*data.Platform
 	Catalog    *data.Catalog
+	// Mixed 是每方生效的混编参数，由 applyMixedMultiplier 填入。
+	Mixed map[string]MixedInfo
 
 	// Rejections 是本回合累积的回执；回合末搬到 FrameRejections，下一帧 State 下发。
 	Rejections      map[string][]protocol.Rejection
@@ -310,6 +322,7 @@ func NewEngine(m *Map, blue, red []*Unit, seed uint32, cfg EngineConfig) *Engine
 		UavStock:        uavStock,
 		UavCatalog:      cfg.UavCatalog,
 		Catalog:         cfg.Catalog,
+		Mixed:           map[string]MixedInfo{},
 		Rejections:      map[string][]protocol.Rejection{protocol.SideBlue: {}, protocol.SideRed: {}},
 		FrameRejections: map[string][]protocol.Rejection{protocol.SideBlue: {}, protocol.SideRed: {}},
 		DefeatedEq:      map[string]float64{protocol.SideBlue: 0, protocol.SideRed: 0},
@@ -816,6 +829,9 @@ func hasAirborneUav(e *Engine, operator *Unit) bool {
 // 只作用于软因素，落到「命中率 ×K」与「C2 延迟 +1」两处。
 // 注意是**每方各算一份**——混编是编制决策，不跨阵营传染。
 func applyMixedMultiplier(e *Engine) {
+	if e.Mixed == nil {
+		e.Mixed = map[string]MixedInfo{}
+	}
 	for _, side := range []string{protocol.SideBlue, protocol.SideRed} {
 		var list []*Unit
 		for _, u := range e.Units {
@@ -823,36 +839,41 @@ func applyMixedMultiplier(e *Engine) {
 				list = append(list, u)
 			}
 		}
-		if len(list) == 0 {
-			continue
-		}
-		countries := map[string]bool{}
-		for _, u := range list {
-			if u.Country != "" {
-				countries[u.Country] = true
-			}
-		}
-		f := len(countries)
-		if f <= 1 {
+		var info MixedInfo
+		if preset, ok := e.Config.Mixed[side]; ok {
+			info = preset
+		} else {
+			countries := map[string]bool{}
+			supportish := 0
 			for _, u := range list {
-				u.K = 1
+				if u.Country != "" {
+					countries[u.Country] = true
+				}
+				if u.Class == "support" || u.Class == "hq" {
+					supportish++
+				}
 			}
-			continue
-		}
-		supportish := 0
-		for _, u := range list {
-			if u.Class == "support" || u.Class == "hq" {
-				supportish++
+			r := 0.0
+			if len(list) > 0 {
+				r = float64(supportish) / float64(len(list))
 			}
+			f := float64(len(countries))
+			m := 0.0
+			if f > 1 {
+				m = (f - 1) * (1 + Mixed.Beta*r)
+			}
+			k := 1 - Mixed.M*m
+			if k < Mixed.Floor {
+				k = Mixed.Floor
+			}
+			info = MixedInfo{F: f, R: r, M: m, K: k}
 		}
-		r := float64(supportish) / float64(len(list))
-		m := float64(f-1) * (1 + Mixed.Beta*r)
-		k := 1 - Mixed.M*m
-		if k < Mixed.Floor {
-			k = Mixed.Floor
+		if info.K <= 0 {
+			info.K = 1
 		}
+		e.Mixed[side] = info
 		for _, u := range list {
-			u.K = k
+			u.K = info.K
 		}
 	}
 }
