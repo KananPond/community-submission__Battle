@@ -11,7 +11,7 @@
 | M0 工程骨架 | ✅ 完成 | |
 | M1 接口与数据地基 | ✅ 完成 | Go 与 JS 各一份，字段一致；`catalog.json` 逐字节对拍 |
 | M2 模拟核心 | ✅ 完成 | 四相位、C2、迷雾、战斗、解体、间瞄、友伤全部落地；60 局零失败 |
-| M3 裁判与 bot 运行 | 🚧 进行中 | 规则草案机制（v0.11，含 v0.12 对空修正）已在 JS 与 Go 两侧落地；子进程 bot 已能跑（`internal/bots`），`internal/judge` 的判罚与复核未接 |
+| M3 裁判与 bot 运行 | ✅ 完成（TBD 参数暂用默认值） | 规则草案机制（v0.11，含 v0.12 对空修正）已在 JS 与 Go 两侧落地；`internal/judge` 与 `arena judge` 已实现（子进程监督、逐条校验、超时/崩溃/违规判罚、同种子重跑复核归责、JSON 报告），超时与违规上限暂用 TBD 默认值 |
 | M4 编制与平衡 | ✅ 完成 | JS 与 Go 两侧均已完成 ORBAT 校验、混编接入与基准 bot×2；预算/单类上限等 TBD 数值仍留 M7 标定 |
 | M5 回放与可视化 | ✅ 完成（范围有调整） | `internal/replay`、确定性复核、`arena replay` 与独立单文件 HTML/SVG viewer 已完成；**视频导出按 2026-12-23 决议移出本期范围** |
 | M6 评分与天梯 | ✅ 完成 | Go `internal/rating`（Glicko-2 + R-1.5 小系列 + 状态续算）与 `arena rate` 已实现，产出 JSON / SVG / 单文件 HTML 天梯图 |
@@ -40,18 +40,21 @@
 - 验收：同种子同输入 → 结果一致；一局能从开始跑到结束。
 - **已验收**：同种子快照逐字节一致；20 张地图 × 3 组对阵 = 60 局零失败。
 
-## M3 裁判与 bot 运行
+## M3 裁判与 bot 运行（已完成，TBD 参数暂用默认值）
 
 - `internal/judge`：启动 bot 进程、stdin/stdout JSON、限时、超时/崩溃判罚、确定性复核。
 - `workspace/bot`：可用的模板 bot。
 - `cmd/arena check`：编译 + 跑一局。
 - 验收：模板 bot 与基准 bot 能对打一局并出结果。
-- **已完成的部分**：`internal/bots` 的进程内参考 bot 与子进程适配器（含超时与帧对齐）、`workspace/bot` 模板 bot、`arena check`。
-  `internal/judge` 仍是桩——判罚规则、用时统计、确定性复核的记录与仲裁还没写。
+- **已实现**：
+  - `internal/judge`：`ProcessBot` 独立子进程托管（整进程树清理、写/读超时、逐行长度限制、stderr 仅尾部诊断）、`InProc` 统一校验内置 bot、`sanitizeOrders` 逐条丢弃非法命令并保留同帧合法命令、违规超限/崩溃/启动失败判罚、用时统计、同种子双跑确定性复核与首差异帧归责、最终裁定（引擎判定或 `J-FORFEIT` / `J-NONDET` / `J-VOID`）及机器可读 JSON 报告；`judge_test.go` 覆盖进程/超时/崩溃/违规/非确定性/双方判罚/引擎异常。
+  - `cmd/arena judge`：接入完整裁判流程，支持子进程 bot 或内置 medium/strong 基准、ORBAT/部署/地图参数、策略参数（`--turn-timeout` / `--max-violations` / `--max-line-bytes` / `--no-rerun`）、`--report` 与 `--record`。
+  - `workspace/本地对局.cmd` 已替换为可执行的本地编译/对局/回放脚本（与 `裁判台/赛务.py` 下发脚本一致）。
 - **规则草案机制（v0.11 + v0.12）已落地**：协议 v2、L1/L2 目标指示与禁盲打、反炮兵捕获、电战、无人机、战机池与制空检定、
   拔雷达、对空、V1–V5 / C1–C3 / 终局计分，JS 与 Go 两侧一致；地图为 150×150 / 15km 的 20 张图。v0.12 修对空裁决的目标选择与名额。
   决议与落地状态见 [Docs/DRAFT-CONFLICTS.md](Docs/DRAFT-CONFLICTS.md)。
-- **M5 可为 M3 复核链复用的能力**：回放文件已记录双方实际 `Orders` 与逐帧快照哈希，`replay.Verify` 能做确定性重算复核；但超时/崩溃判罚本身仍需 `internal/judge` 实现。
+- **复核链复用**：回放文件已记录双方实际 `Orders` 与逐帧快照哈希，`arena judge` 已复用 `replay.Verify` 做确定性重算复核。
+- **边界**：RULES §10 第 22 项的超时/违规上限等仍为 TBD，暂按默认值 8s / 10 次；M7 裁判台目前仍通过 `arena run` + `bots.ProcessBot` 编排正式对局，尚未切到 `arena judge`。
 
 ## M4 编制与平衡（已完成）
 
@@ -139,7 +142,7 @@
   go run ./cmd/arena rate --in results --unit match --period sequential --tiers off --tau 0.6 --out-dir ladder-alt
   ```
 - **端到端实测**：4 个参赛配置（alpha/beta/gamma/delta）在同一自定义图上做循环赛、每对换边两局共 **12 局真实引擎对局**。默认 series/batch 结果：`alpha 1799.63 [S]`、`delta 1599.88 [A]`、`gamma 1400.12 [B]`、`beta 1200.37 [C]`（RD 均约 `227.74`）；同时验证了 `match/sequential/tiers off`、第二轮 `--state` 续算（条目/局数翻倍）、直接读取回放 JSON 出榜、两个不同文件名子进程 bot 身份与本地 gitignore 产物。HTML 经脚本语法检查和无头 Edge 运行时 DOM 与截图验证（4 行榜单、SVG 图和 6 组小系列卡片全部渲染）。
-- **边界说明**：M6 按 PLAN 在 Go 交付层完成，**不负责 M7 的赛程生成/编排**；`arena rate` 只消费已有对局结果。`裁判台/` 的 Python 后端骨架仍是占位，本轮未把 Python `glicko2_update_period` / `series_outcome` 桩强行接入（后续裁判台后端接入时可直接调 `arena run --result-json` 与 `arena rate`）。
+- **边界说明**：M6 按 PLAN 在 Go 交付层完成，**不负责 M7 的赛程生成/编排**；`arena rate` 只消费已有对局结果。M7 的裁判台后端已另行落地（见下文），使用 `arena run --result-json` 与自身 R-1.5 / Glicko-2 参考实现。
 
 ## M7 赛事与标定
 
@@ -241,8 +244,8 @@ python platform/platform.py serve --debug --port 0                             #
 - 中国外贸数据置信度偏低，需持续补源。
 - 营级全单位 WEGO 对 bot 负荷大：限时 90~120 分钟并给足算力。
 - 150×150 大地图在现有 simple / strong 基准下前中期接触较慢，回放时长偏长；正式赛事地图/回合数与 bot 战术标定需在 M7 后续标定专项一并观察。
-- M3 `internal/judge` 的判罚复核尚未接入引擎链；M7 裁判台后端已可通过 `arena run` 子进程编排上下半场正式比赛与收卷门控（复用 `bots.ProcessBot` 的超时与整树清理能力）。
+- M3 的 `internal/judge` 与 `arena judge` 已实现，但 M7 裁判台当前仍通过 `arena run` + `bots.ProcessBot` 编排正式对局，尚未切到 `arena judge`；正式赛前需统一判罚口径并完成 RULES §10 的 TBD 标定（超时、违规上限等暂用默认值）。
 
 ## 建议顺序
 
-`M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8`。当前 M4、M5（不含视频导出）、M6、M7（上下半场赛制与本地自测平台）已落地；下一步是 M8 规则冻结与选手包打包试跑，或回头补 M3 `judge` 判罚链及跑 M7 数值标定专项。
+`M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8`。当前 M1–M7 工程能力已落地（M3 判罚参数与 M4 预算等 TBD 仍待标定；M5 不含视频导出）；下一步是 M8 规则冻结、数值标定、选手包打包与首场试跑，并在正式赛前决定是否将裁判台切换到 `arena judge`。

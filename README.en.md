@@ -4,8 +4,8 @@
 
 A community-built engineering repo for an "AI Algorithm Battle" competition: LLMs develop a bot in Go under a time limit, bots fight bots in a deterministic battalion-level tactical wargame, and results are ranked with Glicko-2.
 
-> Status: **M3 draft mechanics are in the engine** (rules v0.12 draft; `judge` still a stub); **M4 ORBAT & benchmark bots, M5 replay + standalone HTML viewer, M6 Glicko-2 rating/ladder charts, and M7 two-half tournament format + self-test platform + Cold War scenarios & `deployment.json` on all 20 maps are done** (video export intentionally out of scope for M5).
-> Development happens in `Dev/`; `Battle/` is the release area and only holds frozen artifacts (currently only the synced map set is published there; engine and contestant package stay in `Dev/` until rules freeze at v1.0 and `judge` is wired in).
+> Status: **M3 draft mechanics and the judge chain are in the engine** (rules v0.12 draft); **M4 ORBAT & benchmark bots, M5 replay + standalone HTML viewer, M6 Glicko-2 rating/ladder charts, and M7 two-half tournament format + self-test platform + Cold War scenarios & `deployment.json` on all 20 maps are done** (video export intentionally out of scope for M5).
+> Development happens in `Dev/`; `Battle/` is the release area and only holds frozen artifacts (currently only the synced map set is published there; engine and contestant package stay in `Dev/` until rules freeze at v1.0 and M8 packaging/trial run).
 
 ## In one sentence
 
@@ -55,6 +55,7 @@ go build ./...
 
 go run ./cmd/arena check                  # self-check: catalog + 20 maps + protocol round-trip + 3 turns
 go run ./cmd/arena run --turns 60         # play all 3 stages (3×20)
+go run ./cmd/arena judge --turns 20 --report judge-report.json --record replay.json  # full judge: penalties + rerun verification + timing
 go test ./...                             # all Go tests (incl. ORBAT JS parity & replay verify)
 go run ./cmd/arena run --turns 40 --record replay.json
 go run ./cmd/arena replay --in replay.json --html replay.html --verify
@@ -87,7 +88,7 @@ go run ./cmd/arena replay --in replay.json --verify --html replay.html         #
 
 ### Current completeness & known boundaries
 
-The M3 draft mechanics are up: protocol v2, target indication, EW, UAVs, fighter pool with air-control checks, and multi-path victory; the same seed reproduces byte-for-byte. `orbat`, `replay` and `rating` (`arena rate`, SVG/HTML ladder charts, `ratings.json` state carry-over) are implemented in Go, as are the M7 scenario and tournament/self-test tooling. `judge` (process supervision, timeout/crash adjudication, timing & arbitration) remains a stub, rules are still v0.12 draft (ORBAT budget and some numbers TBD), and formal rules / contestant package are not yet migrated into `Battle/` (see [Battle/README.md](Battle/README.md)). See [Dev/Src_go/README.md](Dev/Src_go/README.md) and [Dev/PLAN.md](Dev/PLAN.md).
+The M3 draft mechanics are up: protocol v2, target indication, EW, UAVs, fighter pool with air-control checks, and multi-path victory; the same seed reproduces byte-for-byte. The M3 judge chain (`internal/judge` + `arena judge`: supervised subprocesses, per-order protocol validation, timeout/crash/violation adjudication, same-seed rerun verification with attribution, machine-readable report) is implemented and tested; `orbat`, `replay` and `rating` (`arena rate`, SVG/HTML ladder charts, `ratings.json` state carry-over) are implemented in Go, as are the M7 scenario and tournament/self-test tooling. Rules are still v0.12 draft (timeout/violation caps and ORBAT budget etc. still use TBD defaults), the M7 referee desk still orchestrates official games via `arena run` rather than `arena judge`, and formal rules / contestant package are not yet migrated into `Battle/` (M8 packaging and first trial run not started; see [Battle/README.md](Battle/README.md)). See [Dev/Src_go/README.md](Dev/Src_go/README.md) and [Dev/PLAN.md](Dev/PLAN.md).
 
 ## Documents
 
