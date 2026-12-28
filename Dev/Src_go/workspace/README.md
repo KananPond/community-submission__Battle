@@ -5,6 +5,7 @@
 - 规则：[`Dev/Docs/RULES.md`](../../Docs/RULES.md)（**先读这份**）
 - `maps/`：**5 张调试图**（已随包提供，含 `json` 地形数据与 `svg` 预览），用于本地开发与自测
 - `bot/main.go`：模板 bot（stdin/stdout JSON）
+- `本地对局.cmd`：Windows 一键编译本地 `arena` 与模板 bot、打 20 回合并生成 `replays/local.html`（需 PATH 中有 Go）
 - `submission/`：交卷目录
 - `replays/`：本地回放输出（已被 gitignore；用 `arena run --record replays/x.json` 生成，再用 `arena replay --in replays/x.json --html replays/x.html --verify` 复核并生成单文件 HTML viewer）
 

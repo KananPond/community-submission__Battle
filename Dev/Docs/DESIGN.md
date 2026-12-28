@@ -241,8 +241,7 @@ C2 不是独立相位，而是**贯穿结算的修正层**：受压制 / 失去�
   本作只有 7 种地形、少量阻挡源，插值够用且可逐格解释给选手看。
 - **确定性**：固定步长、种子随机（mulberry32）、所有并列按 `unit_id` 升序，
   不依赖 map 迭代顺序（R-3.6）。
-- **bot**：独立进程 + stdin/stdout 逐行 JSON；`internal/bots` 负责超时与帧对齐，
-  `internal/judge` 负责判罚与确定性复核。
+- **bot**：独立进程 + stdin/stdout 逐行 JSON；`internal/judge` 负责裁判托管的子进程监督、判罚、用时统计与确定性复核（`arena judge`），`internal/bots.ProcessBot` 保留给普通对局与裁判台编排。
 - **可视化**：web viewer（SVG/HTML）。M5 已落地为自包含回放 JSON（内嵌地图、逐帧全量快照、事件、双方实际 Orders 与哈希）+ 单文件离线 HTML viewer（支持全知/蓝/红迷雾视角）；播放免 bot，`Verify` 用 Orders 重算复核。视频导出本期暂缓，后续如需视频可从回放帧素材管线补做。
 - **评分库**：Glicko-2 自己实现（`internal/rating`，已过官方算例对拍；公式短，避免为一个公式引依赖）。
 

@@ -12,20 +12,20 @@
 
 ## 发布进度说明
 
-M1–M7 的工程能力（协议 v2 与规则草案机制、ORBAT 与混编、两档基准 bot、回放与 HTML viewer、Glicko-2 天梯、上下半场赛制与自测积分平台、想定与 `deployment.json` 自选部署）均已合入 `main`，代码位于 `Dev/Src_go/` 与仓库根的 `裁判台/`。
+M1–M7 的工程能力（协议 v2 与规则草案机制、`internal/judge` 判罚与确定性复核、ORBAT 与混编、两档基准 bot、回放与 HTML viewer、Glicko-2 天梯、上下半场赛制与自测积分平台、想定与 `deployment.json` 自选部署）已在开发线落地，代码位于 `Dev/Src_go/` 与仓库根的 `裁判台/`。
 
-但按“**未定稿不进 `Battle/`**”的原则，以下两项尚未满足迁入条件：
-1. 比赛规则仍为 **v0.12 草案**，未冻结为 v1.0，ORBAT 预算等部分数值仍待标定；
-2. Go 侧 `internal/judge` 判罚链（超时/崩溃裁决、用时统计与仲裁）仍是桩，尚未接入验收。
+但按“**未定稿不进 `Battle/`**”的原则，迁入条件仍未满足：
+1. 比赛规则仍为 **v0.12 草案**，未冻结为 v1.0；
+2. ORBAT 预算、单回合限时与违规上限等数值仍待标定。
 
-因此正式引擎、规则文件与选手包目前仍留在 `Dev/`，本目录现阶段只发布已同步的地图正式副本。
+M8 正式选手包打包与首场试跑尚未执行。因此正式引擎、规则文件与选手包目前仍留在 `Dev/`，本目录现阶段只发布已同步的地图正式副本。
 
 ## 待填充（冻结后迁入）
 
 | 项 | 当前所在 | 迁入条件 | 当前进度 |
 |---|---|---|---|
 | 比赛规则 `RULES.md` | [Dev/Docs/RULES.md](../Dev/Docs/RULES.md) | 规则冻结为 v1.0、数值标定完成 | v0.12 草案迭代中 |
-| 引擎与 `arena` | [Dev/Src_go/](../Dev/Src_go/) | 规则冻结 v1.0 + `judge` 判罚链接入并验收 | M4–M7 功能已合入 `main`；`judge` 未接 |
+| 引擎与 `arena` | [Dev/Src_go/](../Dev/Src_go/) | 规则冻结 v1.0、数值标定完成 | M3–M7 功能（含 `internal/judge` 与 `arena judge`）已在开发线落地；规则仍为草案 |
 | 选手包 `workspace/` | [Dev/Src_go/workspace/](../Dev/Src_go/workspace/) | 规则冻结 v1.0（协议 v2 已定型） | 模板 bot 可用，暂在 `Dev/Src_go/workspace/` |
 | 赛程与裁判台工具 | [Dev/Src_go/tournament/](../Dev/Src_go/tournament/) 与 [裁判台/](../裁判台/) | 规则冻结 v1.0 后随正式包一并发布 | M7 上下半场、自测平台与三保险存储已跑通 |
 

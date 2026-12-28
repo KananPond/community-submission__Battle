@@ -4,5 +4,5 @@
 //   - 引擎 -> bot：回合状态 State
 //   - bot -> 引擎：本回合命令 Orders
 //
-// 待实现：State / Orders / 单位视图 / 命令类型等结构体。
+// 提供 State / Orders / 单位视图 / 命令类型等结构体、JSON 编解码、逐条校验与行长上限。
 package protocol

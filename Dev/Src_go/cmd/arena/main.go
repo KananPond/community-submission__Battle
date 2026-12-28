@@ -3,6 +3,7 @@
 // 用法：
 //
 //	arena run     打一局（默认 c01，CN vs RU，12 回合）
+//	arena judge   完整裁判：判罚 + 确定性复核 + 用时统计
 //	arena check   自检：装备目录 + 地图 + 协议往返 + 跑三回合
 //	arena list    列出可用地图
 //	arena data    打印装备目录规模
@@ -38,6 +39,8 @@ func main() {
 	switch os.Args[1] {
 	case "run":
 		cmdRun(os.Args[2:])
+	case "judge":
+		cmdJudge(os.Args[2:])
 	case "check":
 		cmdCheck()
 	case "list":
@@ -50,9 +53,6 @@ func main() {
 		cmdRate(os.Args[2:])
 	case "scenario":
 		cmdScenario(os.Args[2:])
-	case "build", "plan":
-		fmt.Fprintf(os.Stderr, "%s 还没接（尚未到对应里程碑实现范围）\n", os.Args[1])
-		os.Exit(1)
 	default:
 		usage()
 		os.Exit(2)
@@ -60,7 +60,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `用法: arena <run|replay|rate|check|list|data> [选项]
+	fmt.Fprintln(os.Stderr, `用法: arena <run|judge|replay|rate|check|list|data> [选项]
 
   run     打一局
           --map <id>        地图 id（默认 c01-burghaun）
@@ -82,6 +82,17 @@ func usage() {
           --result-json <json> 输出本局机器可读结果（供 arena rate）
           --deployment <json> 赛前部署文件（双方合并形，或 maps 字典按本图取）
           --deployment-blue <json> / --deployment-red <json> 指定单方 deployment.json
+  judge   完整裁判流程（超时/崩溃/违规判罚 + 确定性复核 + 用时统计）
+          --map <id> / --map-dir <dir> / --seed <n> / --turns <n>（0 用完整赛程 60 回合）
+          --blue/--red、--bot-blue/--bot-red、--blue-level/--red-level、
+          --blue-name/--red-name、--orbat-blue/--orbat-red、
+          --deployment/--deployment-blue/--deployment-red（含义同 run）
+          --turn-timeout <时长>    单回合限时（默认 8s，暂定 TBD 口径）
+          --max-violations <n>     累计违规上限（默认 10，超过才判负）
+          --max-line-bytes <n>     单行 JSON 上限（默认 1 MiB，协议规定）
+          --no-rerun               关闭同种子重跑确定性复核（正式赛应开启）
+          --report <json>          输出机器可读裁判报告
+          --record <json>          保存第一跑自包含回放
   scenario  查看地图推演想定（剧本类型、初始区域多边形、目标点、胜负规则）与单位 ID 列表；
             也可加 --deployment/--deployment-blue/--deployment-red 校验 deployment.json 是否合法
   replay  回放与可视化（不做视频导出）

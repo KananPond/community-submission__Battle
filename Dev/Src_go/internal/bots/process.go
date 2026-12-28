@@ -225,9 +225,6 @@ func emptyOrders() *protocol.Orders {
 	return &protocol.Orders{Orders: []protocol.Order{}}
 }
 
-// ErrNotImplemented 表示外层忘了注入 commander。
-var ErrNotImplemented = errors.New("commander 未实现")
-
 // 确保 ProcessBot 满足 sim.Commander。
 var _ sim.Commander = (*ProcessBot)(nil)
 

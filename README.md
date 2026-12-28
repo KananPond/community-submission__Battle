@@ -4,7 +4,7 @@
 
 社区自建「AI 算法对抗大赛」的工程仓库：LLM 限时用 Go 研发 bot，bot 与 bot 在确定性营级战术兵棋中对战，赛后用 Glicko-2 出天梯图。
 
-> 当前状态：**M3 规则草案机制已落引擎**（Go 与 JS 双实现，规则 v0.12 草案，裁判链 `judge` 待接）；**M4 编制与基准 bot、M5 回放与 HTML 回放器、M6 Glicko-2 天梯图、M7 上下半场赛制与本地自测平台已完成**（M5 本轮不含视频导出）。
+> 当前状态：**M3 规则草案机制与裁判链已落地**（Go 与 JS 双实现，规则仍为 v0.12 草案）；**M4 编制与基准 bot、M5 回放与 HTML 回放器、M6 Glicko-2 天梯图、M7 上下半场赛制与本地自测平台已完成**（M5 本轮不含视频导出）。
 > 开发在 `Dev/`；`Battle/` 是正式发布区，只放已冻结的产物。
 
 ## 一句话说明
@@ -55,6 +55,7 @@ go build ./...
 
 go run ./cmd/arena check                  # 自检：装备目录 + 20 张地图 + 协议往返 + 跑三回合
 go run ./cmd/arena run --turns 60         # 打满 3 阶段（3×20）
+go run ./cmd/arena judge --turns 20 --report judge-report.json --record replay.json  # 完整裁判：判罚 + 确定性复核 + 用时统计
 go test ./...                             # 全量测试（含 65 组 ORBAT JS 对拍与回放重算）
 
 # 自定义编制、基准档位与回放（离线单文件 HTML viewer）
@@ -94,8 +95,8 @@ go run ./cmd/arena replay --in replay.json --verify --html replay.html         #
 
 ### 当前完成度与已知边界
 
-- **已实现（Go 与 JS 双端对齐）**：协议 v2 与 M3 规则草案机制（目标指示、电战、无人机、战机池与制空、多路径胜负，同种子逐字节可复现）；M4 ORBAT 校验/编译与混编惩罚、两档基准 bot；M5 自包含回放、SHA-256 防篡改复核与单文件 HTML viewer（按决议不含视频导出）；M6 Glicko-2 天梯（`arena rate`、小系列、S/A/B/C 分档与跨轮续算）；M7 想定胜负与初始区域、`deployment.json` 自选部署及裁判台上下半场与自测平台。
-- **尚未完成 / 未冻结**：`internal/judge` 判罚链（跑 bot 进程的超时/崩溃裁决、用时统计与仲裁）仍是桩；比赛规则仍为 **v0.12 草案**（未冻结 v1.0），ORBAT 预算与部分数值仍为暂定 TBD；正式规则与选手包尚未迁入 `Battle/`（发布区现状见 [Battle/README.md](Battle/README.md)）。详见 [Dev/Src_go/README.md](Dev/Src_go/README.md) 与 [Dev/PLAN.md](Dev/PLAN.md)。
+- **已实现（Go 与 JS 双端对齐）**：协议 v2 与 M3 规则草案机制（目标指示、电战、无人机、战机池与制空、多路径胜负，同种子逐字节可复现）；M3 裁判链 `internal/judge` 与 `arena judge`（独立子进程监督、逐条协议校验、超时/崩溃/违规判罚、同种子双跑复核与归责、机器可读报告）并通过测试；M4 ORBAT 校验/编译与混编惩罚、两档基准 bot；M5 自包含回放、SHA-256 防篡改复核与单文件 HTML viewer（按决议不含视频导出）；M6 Glicko-2 天梯（`arena rate`、小系列、S/A/B/C 分档与跨轮续算）；M7 想定胜负与初始区域、`deployment.json` 自选部署及裁判台上下半场与自测平台。
+- **尚未完成 / 未冻结**：比赛规则仍为 **v0.12 草案**（未冻结 v1.0），超时/违规上限与 ORBAT 预算等部分数值暂用 TBD 默认值；M7 裁判台当前仍通过 `arena run` + `bots.ProcessBot` 编排正式对局，尚未切到 `arena judge`；正式规则与选手包尚未迁入 `Battle/`，M8 发布打包与首场试跑尚未执行（发布区现状见 [Battle/README.md](Battle/README.md)）。详见 [Dev/Src_go/README.md](Dev/Src_go/README.md) 与 [Dev/PLAN.md](Dev/PLAN.md)。
 
 ## 文档入口
 

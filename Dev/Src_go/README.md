@@ -2,8 +2,8 @@
 
 Go 工程，`Battle/` 冻结版的代码来源。
 
-**当前进度**：M2 模拟核心、M3 v0.12 规则草案机制、**M4 Go ORBAT 与两档基准 bot**、**M5 回放与单文件 HTML 可视化**、**M6 Glicko-2 天梯**、**M7 推演想定与赛前 `deployment.json` 自选部署**已落地（M7 上下半场赛程与自测积分平台在仓库根 `裁判台/` 实现）。
-规则仍为 v0.12 草案；`internal/judge` 判罚链未接，ORBAT 预算等 TBD 数值仍待标定。M5 按决议**不含视频导出**。
+**当前进度**：M2 模拟核心、M3 v0.12 规则草案机制与裁判链（`internal/judge` + `arena judge`）、**M4 Go ORBAT 与两档基准 bot**、**M5 回放与单文件 HTML 可视化**、**M6 Glicko-2 天梯**、**M7 推演想定与赛前 `deployment.json` 自选部署**已落地（M7 上下半场赛程与自测积分平台在仓库根 `裁判台/` 实现）。
+规则仍为 v0.12 草案；单回合限时/违规上限等 TBD 参数暂按默认值（8s / 10 次），ORBAT 预算等 TBD 数值仍待标定。M5 按决议**不含视频导出**。
 
 > 规则见 [../Docs/RULES.md](../Docs/RULES.md) · 设计见 [../Docs/DESIGN.md](../Docs/DESIGN.md) · 计划与验收口径见 [../PLAN.md](../PLAN.md)
 
@@ -18,6 +18,7 @@ go run ./cmd/arena check                       # 自检：装备目录 + 20 张�
 go run ./cmd/arena run                         # 打一局（c01，CN vs RU，12 回合）
 go run ./cmd/arena run --turns 60 --verbose    # 打满 3 阶段并打印交火/态势事件
 go run ./cmd/arena run --map c11-litol --blue US --red CN --seed 7
+go run ./cmd/arena judge --turns 20 --report judge-report.json --record replay.json  # 完整裁判（判罚 + 确定性复核 + 用时统计）
 go test ./...                                  # 全量测试（含 65 组 ORBAT 对拍、回放重算、Glicko 官方向量）
 ```
 
@@ -27,6 +28,16 @@ go test ./...                                  # 全量测试（含 65 组 ORBAT
 go build -o mybot.exe ./workspace/bot
 go run ./cmd/arena run --bot-blue ./mybot.exe --turns 60
 ```
+
+### 完整裁判与确定性复核（M3）
+
+```bash
+go run ./cmd/arena judge --turns 20 --report judge-report.json --record replay.json
+go run ./cmd/arena judge --bot-blue ./mybot.exe --red-level strong --turns 60 \
+  --turn-timeout 8s --max-violations 10 --report judge-report.json
+```
+
+`arena judge` 用全新场景与 bot 实例跑两遍（`--no-rerun` 可关闭复核，仅供调试，正式赛应开启）：超时按 R-8.3 终止进程并对该回合及后续回合下发空命令；崩溃/非零退出/对局中途提前退出/累计违规超过上限判负；非法 JSON 行/非法帧记违规，非法命令逐条丢弃并保留同帧合法命令；两次结果不一致时按首差异帧命令归责，引擎自身不一致判 `J-VOID`；stderr 只收尾部诊断，不影响判定。报告 JSON 含策略快照、双方用时/违规统计、判罚记录、复核结果与最终裁定（引擎判定或 `J-FORFEIT` / `J-NONDET` / `J-VOID`）。超时与违规上限仍是 RULES §10 的 TBD 参数，当前暂用默认值 8s / 10 次。
 
 ### 自定义 ORBAT 与基准档位
 
@@ -161,16 +172,16 @@ go run ./cmd/arena run --map d01-demerthin --deployment-blue deploy.json --turns
 
 | 路径 | 内容 | 状态 |
 |---|---|---|
-| `cmd/arena/` | 命令行入口：`run` / `replay` / `rate` / `scenario` / `check` / `list` / `data` | 已实现 |
+| `cmd/arena/` | 命令行入口：`run` / `judge` / `replay` / `rate` / `scenario` / `check` / `list` / `data` | 已实现 |
 | `internal/sim/` | 确定性模拟核心、ORBAT 场景装配、混编 `K`、`MatchInput.AfterTurn` 对局挂钩 | **已实现** |
 | `internal/protocol/` | 引擎 ↔ bot 的 stdin/stdout JSON 协议与字段校验 | **已实现** |
 | `internal/data/` | 装备目录（平台 / 班组 / 武器三层，逐条带置信度与出处） | **已实现** |
 | `internal/bots/` | `SimpleBot` + M4 基准 medium/strong + 子进程 bot 适配器（带超时与帧对齐） | **已实现** |
 | `internal/orbat/` | ORBAT 解析、编译、限额/编组/强制要素校验、混编乘数；65 组与 JS 对拍用例 | **已实现** |
 | `internal/replay/` | 自包含回放录制/存取、防篡改哈希与 Orders 重算复核、单文件 HTML/SVG viewer | **已实现（不含视频导出）** |
-| `internal/judge/` | 跑 bot 进程判罚、超时/崩溃裁决、用时统计与仲裁 | 待接（进程适配器在 `bots`，重算复核可复用 `replay.Verify`） |
+| `internal/judge/` | 裁判托管子进程、协议逐条校验、超时/崩溃/违规判罚、用时统计、同种子复核归责与 JSON 报告 | **已实现** |
 | `internal/rating/` | Glicko-2（官方算例对拍）、R-1.5 小系列、状态续算、天梯 JSON/SVG/单文件 HTML | **已实现** |
-| `workspace/` | 选手包（规则链接、模板 bot、调试图、交卷目录） | 模板 bot 可用 |
+| `workspace/` | 选手包（规则链接、模板 bot、调试图、交卷目录、`本地对局.cmd`） | 模板 bot 与本地对局脚本可用 |
 | `tournament/` | 赛程与配置 | 配置就绪 |
 
 ### sim 内部怎么分的
