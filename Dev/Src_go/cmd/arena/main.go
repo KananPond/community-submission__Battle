@@ -41,6 +41,8 @@ func main() {
 		cmdRun(os.Args[2:])
 	case "judge":
 		cmdJudge(os.Args[2:])
+	case "preflight":
+		cmdPreflight(os.Args[2:])
 	case "check":
 		cmdCheck()
 	case "list":
@@ -60,7 +62,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `用法: arena <run|judge|replay|rate|check|list|data> [选项]
+	fmt.Fprintln(os.Stderr, `用法: arena <run|judge|preflight|replay|rate|check|list|data> [选项]
 
   run     打一局
           --map <id>        地图 id（默认 c01-burghaun）
@@ -93,6 +95,11 @@ func usage() {
           --no-rerun               关闭同种子重跑确定性复核（正式赛应开启）
           --report <json>          输出机器可读裁判报告
           --record <json>          保存第一跑自包含回放
+          --result-json <json>     输出最终裁定对应的结果 JSON（非 void 对局，供天梯/裁判台使用）
+  preflight  交卷准入预检（蓝/红双侧实跑 + 重跑一致性 + 编制/部署校验）
+          --bot <exe> [--orbat f] [--deployment f] [--map-pool id1,id2]
+          --probe-turns <n>（默认 4） --turn-timeout <时长>（默认 2s） --out <json>
+          退出码：0 准入通过 / 3 选手准入不合格 / 2 参数或引擎故障
   scenario  查看地图推演想定（剧本类型、初始区域多边形、目标点、胜负规则）与单位 ID 列表；
             也可加 --deployment/--deployment-blue/--deployment-red 校验 deployment.json 是否合法
   replay  回放与可视化（不做视频导出）
@@ -235,7 +242,7 @@ func cmdRun(args []string) {
 	}
 	if *resultJSONPath != "" {
 		mr := rating.MatchRecord{
-			Version: 1, MapID: sc.Map.ID, MapName: sc.Map.Name, Seed: uint32(*seed),
+			Version: 1, MapID: sc.Map.ID, MapName: sc.Map.Name, Seed: sc.Config.Seed,
 			Blue: blueLabel, Red: redLabel, Winner: res.Winner, Verdict: res.Verdict,
 			GradeCode: res.Grade.Code, GradeLabel: res.Grade.Label,
 			Remaining: rating.FloatPair{Blue: res.Remaining.Blue, Red: res.Remaining.Red},

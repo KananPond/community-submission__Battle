@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"firefight/internal/protocol"
 )
@@ -147,9 +148,22 @@ func DefaultMapsDir() string {
 	return "Maps"
 }
 
-// LoadMap 读一张地图。id 形如 `c01-burghaun`；也接受 `c01` 前缀。
+// LoadMap 读一张地图。id 形如 `c01-burghaun`；也接受唯一匹配的 `c01` 前缀。
 func LoadMap(dir, id string) (*Map, error) {
+	if id == "" || id == "." || filepath.Base(id) != id || strings.ContainsAny(id, `/\`) {
+		return nil, fmt.Errorf("非法地图 id %q", id)
+	}
 	path := filepath.Join(dir, id+".json")
+	if _, err := os.Stat(path); err != nil {
+		matches, globErr := filepath.Glob(filepath.Join(dir, id+"-*.json"))
+		if globErr != nil || len(matches) != 1 {
+			if len(matches) > 1 {
+				return nil, fmt.Errorf("地图前缀 %q 不唯一（匹配到 %d 张图）", id, len(matches))
+			}
+			return nil, fmt.Errorf("读地图 %s 失败：找不到地图文件", path)
+		}
+		path = matches[0]
+	}
 	buf, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("读地图 %s 失败：%w", path, err)

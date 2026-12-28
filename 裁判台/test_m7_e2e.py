@@ -199,6 +199,40 @@ def main() -> int:
         assert pv.returncode == 0, pv.stdout[-800:]
         print("  三保险校验通过：", rep["checked"])
 
+        print("== 10. 统一 preflight 准入与真实崩溃 bot 的 J-FORFEIT / J-VOID ==")
+        import judge_runner
+        src_dir = service.main_source_dir(wss[ids[0]])[0]
+        good_exe = plat_mod.compile_bot_exe(src_dir, tstore.tree_digest(src_dir), Path(td) / "pf-cache", service.ENGINE, go_exe)
+        pf = judge_runner.run_preflight_cli(
+            arena_bin, service.ENGINE, service.ENGINE / "Maps", good_exe,
+            map_pool="d01-demerthin", probe_turns=2, turn_timeout="3s")
+        assert pf["ok"], pf
+        assert pf["report"]["verdict"] == "ADMIT"
+
+        bad_src = Path(td) / "crash-src"
+        bad_src.mkdir()
+        (bad_src / "main.go").write_text(
+            'package main\nimport "os"\nfunc main(){ os.Exit(7) }\n', encoding="utf-8")
+        bad_exe = plat_mod.compile_bot_exe(bad_src, tstore.tree_digest(bad_src), Path(td) / "pf-cache", service.ENGINE, go_exe)
+        pf_bad = judge_runner.run_preflight_cli(
+            arena_bin, service.ENGINE, service.ENGINE / "Maps", bad_exe,
+            map_pool="d01-demerthin", probe_turns=2, turn_timeout="3s")
+        assert not pf_bad["ok"] and pf_bad["report"]["verdict"] == "REJECT", pf_bad
+
+        ctx = {"arena_bin": str(arena_bin), "engine_dir": str(service.ENGINE),
+               "maps_dir": str(service.ENGINE / "Maps"), "log_path": str(Path(td) / "crash-official.log"),
+               "game_timeout_seconds": 120}
+        spec = {"map_id": "d01-demerthin", "seed": 17, "turns": 3, "blue": "badA", "red": "goodB",
+                "blue_bot": str(bad_exe), "blue_name": "badA",
+                "result_json": str(Path(td) / "crash-r.json"), "replay_json": str(Path(td) / "crash-v.json")}
+        leg = backend.run_official_leg(spec, ctx)
+        assert leg["ok"] and leg["result"]["winner"] == "red" and leg["result"]["verdict"] == "J-FORFEIT", leg
+        spec2 = dict(spec, red_bot=str(bad_exe), red="badB", blue="badA",
+                     result_json=str(Path(td) / "void-r.json"), replay_json=str(Path(td) / "void-v.json"))
+        vleg = backend.run_official_leg(spec2, dict(ctx, log_path=str(Path(td) / "void.log")))
+        assert vleg.get("void") and not Path(spec2["result_json"]).exists(), vleg
+        print("  preflight ADMIT/REJECT、崩溃判负 J-FORFEIT 与双方崩溃 J-VOID 全部符合预期")
+
     print("\nE2E_OK：M7 全链路真实引擎验收通过")
     return 0
 

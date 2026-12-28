@@ -19,6 +19,12 @@
 cd Dev/Src_go
 go build -o mybot.exe ./workspace/bot
 go run ./cmd/arena run --bot-blue ./mybot.exe --turns 60
+
+# 交卷前统一准入预检（蓝/红双侧 + 重跑一致性 + 回放复核；退出码 0=通过、3=选手不合格、2=环境/参数故障）
+go run ./cmd/arena preflight --bot ./mybot.exe --map-pool d01,d02,d03 --out admission.json
+
+# 带判罚与重跑复核的完整裁判（--result-json 可直接喂 arena rate）
+go run ./cmd/arena judge --bot-blue ./mybot.exe --turns 20 --report judge.json --record replay.json --result-json result.json
 ```
 
 改 `bot/main.go` 里的 `plan()` 就是改你的指挥逻辑。两个硬要求：

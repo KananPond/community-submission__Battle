@@ -5,10 +5,10 @@
   "rules": "../../Docs/RULES.md",
   "maps": {
     "grid": {
-      "cols": 30,
-      "rows": 30,
+      "cols": 150,
+      "rows": 150,
       "hex_m": 100,
-      "size_m": 3000
+      "size_m": 15000
     },
     "index": "../../../Battle/Maps/index.json",
     "debug": [

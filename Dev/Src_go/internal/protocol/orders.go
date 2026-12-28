@@ -79,6 +79,10 @@ func ValidateOrders(payload *Orders, state *State, grid GridSize) Result {
 	if payload.Version != nil && *payload.Version != ProtocolVersion {
 		errs.Add(ErrVersion, "$.version", fmt.Sprintf("协议版本必须是 %d", ProtocolVersion))
 	}
+	if payload.Orders == nil {
+		errs.Add(ErrType, "$.orders", "orders 必须是数组")
+		return errs.Result()
+	}
 
 	var units map[string]*UnitView
 	var enemies map[string]*EnemyView

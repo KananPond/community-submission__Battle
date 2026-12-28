@@ -99,7 +99,7 @@ func (b *SimpleBot) Plan(view *protocol.State) (*protocol.Orders, error) {
 	enemies := view.VisibleEnemies
 	assigned := b.assignObjectives(units, view.Objectives)
 
-	var orders []protocol.Order
+	orders := []protocol.Order{}
 	sortieUsed := false  // 空袭与拔雷达合计每回合 1 架次
 	guideIssued := false // 目视标定每回合派一个步兵就够了
 

@@ -2,7 +2,6 @@ package judge
 
 import (
 	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -96,23 +95,31 @@ func StartProcess(opts ProcessOptions) (*ProcessBot, error) {
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// 自管 stdout/stderr 管道，避免 cmd.Wait 在读取 goroutine 读完前关闭 StdoutPipe 造成末行丢失。
+	stdout, stdoutW, err := os.Pipe()
 	if err != nil {
 		_ = stdin.Close()
 		return nil, err
 	}
-	stderr, err := cmd.StderrPipe()
+	stderr, stderrW, err := os.Pipe()
 	if err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
+		_ = stdoutW.Close()
 		return nil, err
 	}
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
+		_ = stdoutW.Close()
 		_ = stderr.Close()
+		_ = stderrW.Close()
 		return nil, fmt.Errorf("启动 bot %s 失败：%w", name, err)
 	}
+	_ = stdoutW.Close()
+	_ = stderrW.Close()
 
 	stats := blankSideStats(name)
 	stats.Executable = opts.Command
@@ -249,13 +256,11 @@ func (p *ProcessBot) Plan(view *protocol.State) (*protocol.Orders, error) {
 				return emptyOrders(), nil
 			}
 			if ev.tooLong {
-				if p.addViolation(view.Turn, Violation{
+				p.addViolation(view.Turn, Violation{
 					Turn: view.Turn, Kind: ViolationLineTooLong,
 					Detail: fmt.Sprintf("单行超过长度上限 %d 字节（R-8.4）", p.maxLineBytes),
-				}) {
-					return emptyOrders(), nil
-				}
-				continue
+				})
+				return emptyOrders(), nil
 			}
 			raw, err := protocol.DecodeLine(ev.line)
 			if err != nil {
@@ -266,36 +271,20 @@ func (p *ProcessBot) Plan(view *protocol.State) (*protocol.Orders, error) {
 				case errors.Is(err, protocol.ErrTooLong):
 					kind = ViolationLineTooLong
 				}
-				if p.addViolation(view.Turn, Violation{Turn: view.Turn, Kind: kind, Detail: err.Error()}) {
-					return emptyOrders(), nil
-				}
-				continue
+				p.addViolation(view.Turn, Violation{Turn: view.Turn, Kind: kind, Detail: err.Error()})
+				return emptyOrders(), nil
 			}
 			if len(raw) > p.maxLineBytes {
-				if p.addViolation(view.Turn, Violation{
+				p.addViolation(view.Turn, Violation{
 					Turn: view.Turn, Kind: ViolationLineTooLong,
 					Detail: fmt.Sprintf("单行 %d 字节，超过上限 %d 字节（R-8.4）", len(raw), p.maxLineBytes),
-				}) {
-					return emptyOrders(), nil
-				}
-				continue
+				})
+				return emptyOrders(), nil
 			}
-			var payload protocol.Orders
-			if err := json.Unmarshal(raw, &payload); err != nil {
-				if p.addViolation(view.Turn, Violation{
-					Turn: view.Turn, Kind: ViolationInvalidFrame,
-					Detail: "Orders 结构解析失败：" + err.Error(),
-				}) {
-					return emptyOrders(), nil
-				}
-				continue
-			}
-			clean, frameViol, orderViols := sanitizeOrders(&payload, view, grid, view.Turn)
+			clean, frameViol, orderViols := sanitizeRawOrders(raw, view, grid, view.Turn)
 			if frameViol != nil {
-				if p.addViolation(view.Turn, *frameViol) {
-					return emptyOrders(), nil
-				}
-				continue
+				p.addViolation(view.Turn, *frameViol)
+				return emptyOrders(), nil
 			}
 			p.mu.Lock()
 			p.stats.Responses++
@@ -568,6 +557,12 @@ func (p *ProcessBot) terminate() {
 			_ = p.stdin.Close()
 		}
 		terminateTree(p.cmd, p.jobHandle)
+		if p.stdout != nil {
+			_ = p.stdout.Close()
+		}
+		if p.stderr != nil {
+			_ = p.stderr.Close()
+		}
 	})
 }
 

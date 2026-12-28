@@ -24,6 +24,7 @@ import math
 import os
 import sqlite3
 import time
+import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Iterable
@@ -75,14 +76,22 @@ def tree_digest(root: str | Path) -> str:
     return digest_obj(entries)
 
 
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    tmp = path.with_name(path.name + ".%s.tmp" % uuid.uuid4().hex)
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
 def write_json_atomic(path: str | Path, obj: Any) -> str:
-    """原子写 UTF-8 JSON（带换行），返回文件字节 sha256。"""
+    """原子写 UTF-8 JSON（带换行，随机临时名避免并发互踩），返回文件字节 sha256。"""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = (json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    tmp = path.with_name(path.name + ".%d.tmp" % os.getpid())
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
+    _atomic_write_bytes(path, data)
     return sha256_bytes(data)
 
 
@@ -90,9 +99,7 @@ def write_jsonl_atomic(path: str | Path, rows: Iterable[Any]) -> str:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows).encode("utf-8")
-    tmp = path.with_name(path.name + ".%d.tmp" % os.getpid())
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
+    _atomic_write_bytes(path, data)
     return sha256_bytes(data)
 
 
@@ -106,7 +113,7 @@ def side_deployment_entries(raw: dict, map_id: str, side: str) -> tuple[bool, di
 
     返回 (是否适用于该地图, deployments 字典)。
     提取规则与 Go sim.ParseDeploymentJSON 对齐，但输出统一为干净 deployments（不带 side/map_id 元数据），
-    供裁判台按本局蓝红方向生成临时单方部署文件传给 `arena run --deployment-blue/red`。
+    供裁判台按本局蓝红方向生成临时单方部署文件传给 `arena judge --deployment-blue/red`。
     """
     if not isinstance(raw, dict):
         raise ValueError("deployment.json 顶层必须是对象")
@@ -124,6 +131,9 @@ def side_deployment_entries(raw: dict, map_id: str, side: str) -> tuple[bool, di
         block = node.get(side)
         deps = dict(block or {})
     else:
+        declared_side = node.get("side")
+        if isinstance(declared_side, str) and declared_side in ("blue", "red") and declared_side != side:
+            return False, {}  # 单方绑定文件不套到另一方坐标（回退默认摆位）
         block = node.get("deployments")
         deps = dict(block) if isinstance(block, dict) else {
             k: v for k, v in node.items() if k not in ("version", "side", "map_id", "maps")
@@ -699,9 +709,12 @@ class Store:
             b = c.execute("SELECT * FROM selftest_budgets WHERE contestant=?", (contestant,)).fetchone()
             rows = c.execute("SELECT delta, kind FROM selftest_ledger WHERE contestant=?", (contestant,)).fetchall()
         alloc = int(b["allocated"]) if b else 0
-        used = sum(-int(r["delta"]) for r in rows if int(r["delta"]) < 0)
-        return {"contestant": contestant, "allocated": alloc, "used": used, "balance": alloc - used,
-                "half1_rank": int(b["half1_rank"]) if b else None,
+        # 与账本 balance_after / debit_selftest 一致：余额是全部 delta 之和（退款是正 delta）。
+        balance = sum(int(r["delta"]) for r in rows) if rows else alloc
+        refunded = sum(int(r["delta"]) for r in rows if r["kind"] == "refund" and int(r["delta"]) > 0)
+        used = max(0, alloc - balance)
+        return {"contestant": contestant, "allocated": alloc, "used": used, "balance": balance,
+                "refunded": refunded, "half1_rank": int(b["half1_rank"]) if b else None,
                 "selftest_games_started": sum(1 for r in rows if r["kind"] == "selftest_debit")}
 
 

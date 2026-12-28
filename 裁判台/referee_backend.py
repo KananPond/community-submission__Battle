@@ -35,6 +35,8 @@ if str(APP_DIR) not in sys.path:
 
 import tournament_store as tstore  # noqa: E402
 import arena_platform as platform_mod  # noqa: E402
+import judge_runner as judge_mod  # noqa: E402
+from procutil import kill_process_tree  # noqa: E402
 import importlib.util  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("ff_service_backend", APP_DIR / "赛务.py")
@@ -68,98 +70,22 @@ def default_record_base(root: Path, scope: str) -> Path:
 
 # ---------------------------------------------------------------- 进程树终止与 arena 纯 CLI 单局
 def kill_proc_tree(proc: subprocess.Popen) -> None:
-    if proc is None or proc.poll() is not None:
-        return
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                           capture_output=True, timeout=15)
-        else:
-            import signal
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-    except Exception:  # noqa: BLE001
-        try:
-            proc.kill()
-        except Exception:  # noqa: BLE001
-            pass
+    """整树终止（调用方须用 procutil.popen_group_kwargs 启动子进程）。"""
+    kill_process_tree(proc)
 
 
 def run_official_leg(spec: dict, ctx: dict) -> dict:
-    """正式比赛的一局：通过 arena 纯 CLI（`arena run --result-json --record`）跑，不拉任何 WebUI。"""
-    proc_box = ctx.get("proc_box") or {}
-    cancel = ctx.get("cancel") or {}
-    log_path = Path(ctx["log_path"])
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    arena_bin = str(ctx["arena_bin"])
-    engine_dir = str(ctx["engine_dir"])
-    argv = [arena_bin, "run", "--map", spec["map_id"], "--map-dir", str(ctx["maps_dir"]),
-            "--seed", str(int(spec["seed"])), "--turns", str(int(spec["turns"])),
-            "--blue", spec.get("blue_country", "CN"), "--red", spec.get("red_country", "RU"),
-            "--blue-name", spec["blue"], "--red-name", spec["red"],
-            "--record", spec["replay_json"], "--result-json", spec["result_json"]]
-    if spec.get("blue_bot"):
-        argv += ["--bot-blue", spec["blue_bot"]]
-        if spec.get("blue_level"):
-            argv += ["--blue-level", spec["blue_level"]]
-        if spec.get("blue_orbat"):
-            argv += ["--orbat-blue", spec["blue_orbat"]]
-        if spec.get("blue_deployment"):
-            argv += ["--deployment-blue", spec["blue_deployment"]]
-    else:
-        argv += ["--blue-level", spec.get("blue_level") or "medium"]
-    if spec.get("red_bot"):
-        argv += ["--bot-red", spec["red_bot"]]
-        if spec.get("red_level"):
-            argv += ["--red-level", spec["red_level"]]
-        if spec.get("red_orbat"):
-            argv += ["--orbat-red", spec["red_orbat"]]
-        if spec.get("red_deployment"):
-            argv += ["--deployment-red", spec["red_deployment"]]
-    else:
-        argv += ["--red-level", spec.get("red_level") or "medium"]
-
-    timeout_s = float(ctx.get("game_timeout_seconds") or 1800)
-    start = time.time()
-    with open(log_path, "w", encoding="utf-8") as lf:
-        lf.write("COMMAND: " + " ".join(argv) + "\n\n")
-        lf.flush()
-        try:
-            proc = subprocess.Popen(argv, cwd=engine_dir, stdout=lf, stderr=subprocess.STDOUT)
-        except OSError as e:
-            return {"ok": False, "error": "无法启动 arena 进程：%s" % e}
-        proc_box["proc"] = proc
-        cancelled = False
-        timed_out = False
-        while proc.poll() is None:
-            if cancel.get("cancelled"):
-                cancelled = True
-                kill_proc_tree(proc)
-                break
-            if time.time() - start > timeout_s:
-                timed_out = True
-                kill_proc_tree(proc)
-                break
-            time.sleep(0.2)
-        code = proc.wait()
-        proc_box.pop("proc", None)
-    if cancelled:
-        return {"ok": False, "cancelled": True, "error": "用户中止"}
-    if timed_out:
-        return {"ok": False, "error": "对局超时（%ds）已终止，日志 %s" % (int(timeout_s), log_path)}
-    if code != 0 or not Path(spec["result_json"]).is_file():
-        try:
-            tail = log_path.read_text(encoding="utf-8", errors="replace")[-1500:]
-        except OSError:
-            tail = ""
-        return {"ok": False, "error": "arena run 退出码 %s：%s" % (code, tail)}
-    try:
-        mr = tstore.read_json(spec["result_json"])
-        # 基本校验：结果中的参赛身份与请求一致
-        if mr.get("blue") != spec["blue"] or mr.get("red") != spec["red"]:
-            return {"ok": False, "error": "result-json 的 blue/red 与请求不一致：%s" % mr}
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": "result-json 解析失败：%s" % e}
-    return {"ok": True, "result": mr, "log_path": str(log_path)}
+    """正式比赛的一局：统一走 arena judge（判罚 + 重跑复核 + 报告/结果/回放一致性校验）。"""
+    s = dict(spec)
+    if "judge_rerun" in ctx:
+        s["judge_rerun"] = ctx["judge_rerun"]
+    if "turn_timeout" in ctx:
+        s["turn_timeout"] = ctx["turn_timeout"]
+    return judge_mod.run_judge_process(
+        ctx["arena_bin"], ctx["engine_dir"], ctx["maps_dir"], s,
+        float(ctx.get("game_timeout_seconds") or 1800), ctx["log_path"],
+        proc_box=ctx.get("proc_box") or {}, cancel=ctx.get("cancel") or {},
+    )
 
 
 # ---------------------------------------------------------------- 冻结快照登记
@@ -167,6 +93,8 @@ def snapshot_and_register_freeze(store: tstore.Store, cid: str, ws: Path, half: 
     info = service.half_freeze_info(ws, half)
     if not info:
         raise PipelineError("模型 %s 在第 %d 半场尚未收卷封存" % (cid, half))
+    if not info.get("accepted", True):
+        raise PipelineError("模型 %s 在第 %d 半场的收卷未通过验收（缺失源码、超时或配置无效）" % (cid, half))
     src_code = Path(info["code_dir"])
     tsha = info["tree_sha256"]
     snap_root = store.record_base / "frozen-bots" / ("half%d" % half) / cid / tsha[:24]
@@ -257,28 +185,17 @@ def check_workspace(ws: Path, mode: str = "", go_exe=None, go_from="") -> tuple[
             lines.append(("arena 构建/自检异常：%s" % e, "err"))
             return lines, False
 
-        # 3. 用选手 bot 实跑 2 回合 + 生成回放并用回放器加载复核
-        rec = tmp / "selfcheck-replay.json"
-        run_cmd = [str(arena_exe), "run", "--map-dir", str(arena_dir / "Maps"), "--map", "d01-demerthin",
-                   "--turns", "2", "--bot-blue", str(exe), "--record", str(rec)]
-        if orbat:
-            run_cmd += ["--orbat-blue", str(orbat)]
-        try:
-            pr = subprocess.run(run_cmd, cwd=str(arena_dir), capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", timeout=120)
-            if pr.returncode != 0 or not rec.is_file():
-                lines.append(("bot 实跑 2 回合失败：%s" % (pr.stderr or pr.stdout)[-1500:], "err"))
-                return lines, False
-            pv = subprocess.run([str(arena_exe), "replay", "--in", str(rec), "--no-html", "--verify"],
-                                cwd=str(arena_dir), capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", timeout=120)
-            if pv.returncode != 0:
-                lines.append(("回放器确定性复核失败：%s" % (pv.stderr or pv.stdout)[-1000:], "err"))
-                return lines, False
-            lines.append(("实跑 + 回放器 verify 通过（协议与确定性都没问题）", "ok"))
-        except Exception as e:  # noqa: BLE001
-            lines.append(("实跑验证异常：%s" % e, "err"))
+        # 3. 统一准入预检：蓝/红双侧实跑 + 协议/超时/违规检查 + 同种子重跑与回放复核
+        dep = service.find_deployment_file(ws, src)
+        pre = judge_mod.run_preflight_cli(
+            arena_exe, arena_dir, arena_dir / "Maps", exe, orbat=orbat, deployment=dep,
+            map_pool="d01-demerthin", probe_turns=2, turn_timeout="3s", timeout=180,
+        )
+        if not pre.get("ok"):
+            lines.append(("arena preflight 准入未通过：%s" % pre.get("error", ""), "err"))
             return lines, False
+        lines.append(("arena preflight 准入通过（协议/超时/违规 + 重跑一致性 + 回放复核，bot SHA-256 %s…）" % (
+            str((pre.get("report") or {}).get("bot_sha256", ""))[:12]), "ok"))
 
     lines.append(("结论：自检全部通过，可以开始计时编码。", "ok"))
     return lines, True
@@ -476,14 +393,26 @@ def contest_pipeline(picked, maps_count: int = 1, mode: str = "", scope: str = "
 
         # 2. 全员收卷门控（用户确认口径：在所有选手做完之前无法进行比赛）
         not_done = []
+        rejected = []
         for cid in all_model_ids:
             info = service.half_freeze_info(db_conts[cid], half)
             if not info or not info.get("code_dir") or not Path(info["code_dir"]).is_dir():
                 not_done.append(cid)
-        if not_done:
-            msg = ("第 %d 半场拒绝开赛：以下 %d 个已登记选手尚未完成该半场收卷封存（做完）：\n  %s\n"
-                   "规则：所有选手都做完并收卷后才能比赛。收卷后可在比赛列表只勾选 1 个模型，只跑它的该半场切片。"
-                   % (half, len(not_done), "、".join(not_done)))
+            elif not info.get("accepted", True):
+                rejected.append(cid)
+        if not_done or rejected:
+            detail = []
+            if not_done:
+                detail.append("未收卷：%s" % "、".join(not_done))
+            if rejected:
+                detail.append("收卷未通过验收（缺失源码/超时/配置无效）：%s" % "、".join(rejected))
+            msg = ("第 %d 半场拒绝开赛：%s\n"
+                   "规则：所有已登记选手都收卷并通过验收后才能比赛。" % (half, "；".join(detail)))
+            if not_done and not rejected:
+                # 保留历史 CLI 门控提示中的关键字，方便排障定位
+                msg += "\n尚未完成该半场收卷封存"
+            if rejected and not not_done:
+                msg += "\n尚未完成该半场收卷封存（验收未通过）"
             for ln in msg.splitlines():
                 say(ln, "err")
             raise PipelineError(msg)
@@ -594,7 +523,8 @@ def contest_pipeline(picked, maps_count: int = 1, mode: str = "", scope: str = "
             spec = {"map_id": leg["map_id"], "seed": int(leg["seed"]), "turns": int(leg["turns"]),
                     "blue": pid_blue, "red": pid_red,
                     "result_json": str(batch_dir / "matches" / (safe + ".json")),
-                    "replay_json": str(batch_dir / "replays" / (safe + ".json"))}
+                    "replay_json": str(batch_dir / "replays" / (safe + ".json")),
+                    "report_json": str(batch_dir / "matches" / (safe + ".judge.json"))}
             spec.update(_participant_arena_params(pid_blue, info_map, "blue"))
             spec.update(_participant_arena_params(pid_red, info_map, "red"))
             # 赛前自选部署 deployment.json：按本图与本局蓝红方提取生成规范化单方文件传入 arena
@@ -615,7 +545,9 @@ def contest_pipeline(picked, maps_count: int = 1, mode: str = "", scope: str = "
             if not out.get("ok"):
                 msg = "对局失败 %s vs %s (%s)：%s" % (pid_blue, pid_red, leg["map_id"], out.get("error"))
                 batch_errors.append(msg)
-                say("✗ " + msg, "err")
+                say(("↻ J-VOID 不计分，留待重赛：" if out.get("void") else "✗ ") + msg, "err")
+                if out.get("void"):
+                    continue
                 break
 
             mr = out["result"]
@@ -902,14 +834,10 @@ def glicko2_update_period(players: dict, games: list, tau: float = 0.5) -> None:
         mu_b, phi_b = to_glicko(conv[b][0], conv[b][1])
         ea = e_mu(mu_a, mu_b, phi_b)
         ga = g_phi(phi_b)
-        v = 1.0 / (ga * ga * ea * (1.0 - ea))
-        delta = v * ga * (sa - ea)
-        contribs[a].append((v, delta, phi_b))
+        contribs[a].append((ga * ga * ea * (1.0 - ea), ga * (sa - ea)))
         eb = e_mu(mu_b, mu_a, phi_a)
         gb = g_phi(phi_a)
-        vb = 1.0 / (gb * gb * eb * (1.0 - eb))
-        deltab = vb * gb * ((1.0 - sa) - eb)
-        contribs[b].append((vb, deltab, phi_a))
+        contribs[b].append((gb * gb * eb * (1.0 - eb), gb * ((1.0 - sa) - eb)))
 
     tau2 = tau * tau
     for pid, (r0, rd0, vol0) in conv.items():
@@ -920,9 +848,11 @@ def glicko2_update_period(players: dict, games: list, tau: float = 0.5) -> None:
             phi_new = math.sqrt(phi2 + vol0 * vol0)
             new_r, new_rd = from_glicko(mu, min(phi_new, 350.0 / scale))
         else:
+            # Glickman 步骤 3：先对每个对手求 g²E(1-E) 之和，再整体取倒数得到方差 v。
             v_inv = sum(c[0] for c in cs)
             v = 1.0 / v_inv
-            delta = v * sum(c[1] for c in cs)
+            score_sum = sum(c[1] for c in cs)
+            delta = v * score_sum
             phi2 = phi * phi
             vol = vol0
             a_coef = math.log(vol * vol)
@@ -955,19 +885,7 @@ def glicko2_update_period(players: dict, games: list, tau: float = 0.5) -> None:
             phi_star = math.sqrt(phi2 + new_vol * new_vol)
             denom = 1.0 / (1.0 / (phi_star * phi_star) + 1.0 / v)
             phi_new = math.sqrt(denom)
-            g_sum = 0.0
-            for gm in games:
-                if isinstance(gm, dict):
-                    ga_id, gb_id, sa = gm["a"], gm["b"], float(gm["score_a"])
-                else:
-                    ga_id, gb_id, sa = gm[0], gm[1], float(gm[2])
-                if ga_id != pid and gb_id != pid:
-                    continue
-                s_self = sa if ga_id == pid else (1.0 - sa)
-                opp = gb_id if ga_id == pid else ga_id
-                mu_o, phi_o = to_glicko(conv[opp][0], conv[opp][1])
-                g_sum += g_phi(phi_o) * (s_self - e_mu(mu, mu_o, phi_o))
-            mu_new = mu + phi_new * phi_new * g_sum
+            mu_new = mu + phi_new * phi_new * score_sum
             new_r, new_rd = from_glicko(mu_new, min(phi_new, 350.0 / scale))
             vol0 = new_vol
         if isinstance(players[pid], dict):

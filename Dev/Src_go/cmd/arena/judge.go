@@ -10,6 +10,7 @@ import (
 	"firefight/internal/bots"
 	"firefight/internal/judge"
 	"firefight/internal/protocol"
+	"firefight/internal/rating"
 	"firefight/internal/replay"
 	"firefight/internal/sim"
 )
@@ -39,6 +40,7 @@ func cmdJudge(args []string) {
 	noRerun := fs.Bool("no-rerun", false, "关闭同种子重跑确定性复核")
 	reportPath := fs.String("report", "", "输出机器可读裁判报告 JSON")
 	recordPath := fs.String("record", "", "保存第一跑自包含回放 JSON")
+	resultJSONPath := fs.String("result-json", "", "输出最终裁定对应的结果 JSON（供 arena rate / 裁判台入库）")
 	_ = fs.Parse(args)
 
 	if *turns < 0 {
@@ -55,6 +57,11 @@ func cmdJudge(args []string) {
 	}
 	if *maxLineBytes > protocol.MaxLineBytes {
 		fatal(fmt.Errorf("--max-line-bytes 不能超过协议上限 %d（收到 %d）", protocol.MaxLineBytes, *maxLineBytes))
+	}
+	blueLabel := participantLabel(*blueName, *botBlue, *blueLevel, up(*blue))
+	redLabel := participantLabel(*redName, *botRed, *redLevel, up(*red))
+	if *resultJSONPath != "" && blueLabel == redLabel {
+		fatal(fmt.Errorf("蓝红参赛身份相同（%s），无法输出计分结果；请用 --blue-name/--red-name 区分", blueLabel))
 	}
 	if *botBlue == "" && *blueLevel != "medium" && *blueLevel != "strong" {
 		fatal(fmt.Errorf("--blue-level 只能是 medium 或 strong（收到 %q）", *blueLevel))
@@ -97,8 +104,6 @@ func cmdJudge(args []string) {
 	policy.MaxViolations = *maxViolations
 	policy.Rerun = !*noRerun
 
-	blueLabel := participantLabel(*blueName, *botBlue, *blueLevel, up(*blue))
-	redLabel := participantLabel(*redName, *botRed, *redLevel, up(*red))
 	displayTurns := *turns
 	if displayTurns <= 0 {
 		displayTurns = sim.Schedule.Stages * sim.Schedule.TurnsPerStage
@@ -160,6 +165,24 @@ func cmdJudge(args []string) {
 			fatal(fmt.Errorf("保存裁判报告失败：%w", err))
 		}
 	}
+	if *resultJSONPath != "" {
+		if rep.Final.Winner != protocol.SideBlue && rep.Final.Winner != protocol.SideRed && rep.Final.Winner != "draw" {
+			printJudgeSummary(rep)
+			fmt.Fprintf(os.Stderr, "裁定 %s（胜者 %s）不产出计分结果 JSON；理由：%s\n", rep.Final.Verdict, rep.Final.Winner, rep.Final.Reason)
+			os.Exit(4)
+		}
+		mr := rating.MatchRecord{
+			Version: 1, MapID: first.Scenario.MapID, MapName: first.Scenario.MapName, Seed: first.Scenario.Seed,
+			Blue: blueLabel, Red: redLabel, Winner: rep.Final.Winner, Verdict: rep.Final.Verdict,
+			GradeCode: rep.Engine.GradeCode, GradeLabel: rep.Engine.GradeLabel,
+			Remaining: rating.FloatPair{Blue: rep.Engine.Remaining.Blue, Red: rep.Engine.Remaining.Red},
+			Totals:    rating.FloatPair{Blue: rep.Engine.Totals.Blue, Red: rep.Engine.Totals.Red},
+			Turns:     rep.Engine.Turns, Finished: rep.Engine.Finished, Replay: *recordPath,
+		}
+		if err := rating.SaveMatchRecord(*resultJSONPath, mr); err != nil {
+			fatal(fmt.Errorf("保存结果 JSON 失败：%w", err))
+		}
+	}
 
 	printJudgeSummary(rep)
 	if *recordPath != "" {
@@ -167,6 +190,9 @@ func cmdJudge(args []string) {
 	}
 	if *reportPath != "" {
 		fmt.Printf("裁判报告已写入 %s\n", *reportPath)
+	}
+	if *resultJSONPath != "" {
+		fmt.Printf("结果 JSON 已写入 %s（按最终裁定）\n", *resultJSONPath)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -116,11 +117,14 @@ func LoadMatchRecords(paths []string) ([]MatchRecord, error) {
 					continue
 				}
 				// 跳过 rate 自身的输出文件，避免把用户重复指向输出目录时报错
-				if name == "ratings.json" || name == "ladder.json" {
+				if name == "ratings.json" || name == "ladder.json" || strings.HasSuffix(name, ".judge.json") {
 					continue
 				}
 				recs, err := loadRecordFile(filepath.Join(path, name))
 				if err != nil {
+					if errors.Is(err, errNotMatchRecord) {
+						continue
+					}
 					return nil, err
 				}
 				out = append(out, recs...)
@@ -170,6 +174,9 @@ func loadRecordFile(path string) ([]MatchRecord, error) {
 			if err != nil {
 				return nil, fmt.Errorf("读取回放 %s 失败：%w", path, err)
 			}
+			if vr := replay.Verify(f); !vr.OK {
+				return nil, fmt.Errorf("回放 %s 确定性复核未通过，拒绝计入天梯：%s", path, vr.Reason)
+			}
 			blue, red := f.Scenario.BlueBot, f.Scenario.RedBot
 			if blue == "" || red == "" || blue == red {
 				return nil, fmt.Errorf("回放 %s 的参赛身份缺失或相同（blue=%q red=%q），请改用 arena run --result-json --blue-name/--red-name 输出明确身份", path, blue, red)
@@ -207,8 +214,10 @@ func loadRecordFile(path string) ([]MatchRecord, error) {
 		}
 		return []MatchRecord{rec}, nil
 	}
-	return nil, fmt.Errorf("无法从 %s 识别对局结果（不是 MatchRecord、数组、matches/results 包装或回放 JSON）", path)
+	return nil, fmt.Errorf("%w：%s", errNotMatchRecord, path)
 }
+
+var errNotMatchRecord = errors.New("无法识别为对局结果（不是 MatchRecord、数组、matches/results 包装或回放 JSON）")
 
 func loadJSONL(path string) ([]MatchRecord, error) {
 	f, err := os.Open(path)

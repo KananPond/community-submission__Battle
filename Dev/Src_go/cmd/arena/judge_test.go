@@ -2,11 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"firefight/internal/judge"
+	"firefight/internal/rating"
 	"firefight/internal/replay"
 )
 
@@ -14,10 +17,11 @@ func TestCmdJudgeWritesReportAndReplay(t *testing.T) {
 	dir := t.TempDir()
 	reportPath := filepath.Join(dir, "report.json")
 	recordPath := filepath.Join(dir, "replay.json")
+	resultPath := filepath.Join(dir, "result.json")
 	cmdJudge([]string{
 		"--turns", "1", "--seed", "7",
 		"--blue-name", "test-blue", "--red-name", "test-red",
-		"--report", reportPath, "--record", recordPath,
+		"--report", reportPath, "--record", recordPath, "--result-json", resultPath,
 	})
 
 	raw, err := os.ReadFile(reportPath)
@@ -53,5 +57,41 @@ func TestCmdJudgeWritesReportAndReplay(t *testing.T) {
 	}
 	if len(f.Turns) != 1 {
 		t.Fatalf("回放回合数=%d，应为 1", len(f.Turns))
+	}
+	recs, err := rating.LoadMatchRecords([]string{resultPath})
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("result-json 应能被 arena rate 读取：%v", err)
+	}
+	if recs[0].Winner != rep.Final.Winner || recs[0].Verdict != rep.Final.Verdict || recs[0].Blue != "test-blue" {
+		t.Fatalf("result-json 与最终裁定不一致：%+v vs %+v", recs[0], rep.Final)
+	}
+}
+
+func TestCmdJudgeVoidDoesNotWriteResultJSON(t *testing.T) {
+	if os.Getenv("ARENA_VOID_HELPER") == "1" {
+		cmdJudge([]string{
+			"--bot-blue", filepath.Join(os.TempDir(), "missing-arena-bot"),
+			"--bot-red", filepath.Join(os.TempDir(), "missing-arena-bot"),
+			"--blue-name", "void-blue", "--red-name", "ok-red",
+			"--turns", "1", "--no-rerun",
+			"--report", os.Getenv("ARENA_VOID_REPORT"), "--result-json", os.Getenv("ARENA_VOID_RESULT"),
+		})
+		return
+	}
+	dir := t.TempDir()
+	reportPath := filepath.Join(dir, "judge.json")
+	resultPath := filepath.Join(dir, "result.json")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCmdJudgeVoidDoesNotWriteResultJSON$")
+	cmd.Env = append(os.Environ(), "ARENA_VOID_HELPER=1", "ARENA_VOID_REPORT="+reportPath, "ARENA_VOID_RESULT="+resultPath)
+	out, err := cmd.CombinedOutput()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 4 {
+		t.Fatalf("void 结果应退出码 4：err=%v out=%s", err, out)
+	}
+	if _, err := os.Stat(reportPath); err != nil {
+		t.Fatalf("void 时也应保留裁判报告：%v", err)
+	}
+	if _, err := os.Stat(resultPath); !os.IsNotExist(err) {
+		t.Fatalf("void 不应产出计分结果 JSON：%v", err)
 	}
 }

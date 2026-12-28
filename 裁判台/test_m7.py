@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -483,6 +484,158 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(data["summary"]["completed_games"], 2)
         self.assertEqual(data["mode"], "selftest-pure-cli")
         self.assertIn("自测", buf_err.getvalue())
+
+
+class EngineeringHardeningTests(unittest.TestCase):
+    def test_glicko2_matches_official_vector(self):
+        players = {
+            "A": {"rating": 1500, "rd": 200, "vol": 0.06},
+            "B": {"rating": 1400, "rd": 30, "vol": 0.06},
+            "C": {"rating": 1550, "rd": 100, "vol": 0.06},
+            "D": {"rating": 1700, "rd": 300, "vol": 0.06},
+        }
+        games = [{"a": "A", "b": "B", "score_a": 1}, {"a": "A", "b": "C", "score_a": 0},
+                 {"a": "A", "b": "D", "score_a": 0}]
+        desk.glicko2_update_period(players, games)
+        want = {
+            "A": (1464.0507, 151.5165, 0.059996),
+            "B": (1398.1436, 31.6702, 0.059999),
+            "C": (1570.3947, 97.7092, 0.059999),
+            "D": (1784.4218, 251.5656, 0.059999),
+        }
+        for pid, (r, rd, v) in want.items():
+            self.assertAlmostEqual(players[pid]["rating"], r, places=3)
+            self.assertAlmostEqual(players[pid]["rd"], rd, places=3)
+            self.assertAlmostEqual(players[pid]["vol"], v, places=5)
+
+    def test_refund_budget_and_atomic_concurrent_write(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with tempfile.TemporaryDirectory() as td:
+            rb = Path(td) / "records"
+            store = tstore.Store(rb)
+            store.ensure_selftest_budget("A", 10, 1)
+            ok, bal, _ = store.debit_selftest("A", 4, {"g": 1})
+            self.assertTrue(ok)
+            self.assertEqual(bal, 6)
+            store.refund_selftest("A", 4, {"g": 1})
+            b = store.budget_status("A")
+            self.assertEqual((b["balance"], b["used"], b["refunded"]), (10, 0, 4))
+            self.assertTrue(tstore.verify_integrity(rb)["ok"])
+
+            target = rb / "concurrent.json"
+            def writer(i):
+                tstore.write_json_atomic(target, {"writer": i, "items": list(range(50))})
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                list(ex.map(writer, range(40)))
+            self.assertIn(json.loads(target.read_text(encoding="utf-8"))["writer"], range(40))
+            self.assertEqual(list(rb.glob("*.tmp")), [])
+
+    def test_orbat_in_freeze_hash_and_timer_guards(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td) / "firefight@A"
+            ws.mkdir()
+            service.issue(ws, 1)
+            write_candidate(ws, "v1")
+            orbat_file = ws / "orbat.json"
+            orbat_file.write_text('{"country":"CN","units":[]}', encoding="utf-8")
+            service.start(ws, 1, target_min=10, limit_min=30)
+            with self.assertRaises(service.NotReady):
+                service.start(ws, 1, target_min=10, limit_min=30)
+            f1 = service.freeze(ws, 1)
+            self.assertTrue((Path(f1["code_dir"]) / "orbat.json").is_file())
+            t1 = f1["tree_sha256"]
+            store = tstore.Store(Path(td) / "records")
+            snap = backend.snapshot_and_register_freeze(store, "firefight@A", ws, 1)
+            self.assertIsNotNone(snap["orbat"])
+            self.assertTrue(Path(snap["orbat"]).is_file())
+            with self.assertRaises(service.NotReady):
+                service.freeze(ws, 1)
+
+            service.reset_half_timer(ws, 1)
+            self.assertIsNone(service.half_freeze_info(ws, 1))
+            orbat_file.write_text('{"country":"RU","units":[]}', encoding="utf-8")
+            service.start(ws, 1, target_min=10, limit_min=30)
+            time.sleep(0.05)
+            f2 = service.freeze(ws, 1)
+            self.assertNotEqual(t1, f2["tree_sha256"], "修改 orbat 必须改变冻结树哈希")
+            t = service.elapsed_seconds(ws, 1)
+            time.sleep(0.05)
+            self.assertAlmostEqual(service.elapsed_seconds(ws, 1), t, places=6)
+
+    def test_engine_digest_covers_catalog_and_go_mod(self):
+        with tempfile.TemporaryDirectory() as td:
+            eng = Path(td)
+            (eng / "cmd" / "arena").mkdir(parents=True)
+            (eng / "internal" / "data").mkdir(parents=True)
+            (eng / "cmd" / "arena" / "main.go").write_text("package main\n", encoding="utf-8")
+            (eng / "go.mod").write_text("module x\ngo 1.25\n", encoding="utf-8")
+            (eng / "internal" / "data" / "catalog.json").write_text("{\"v\":1}", encoding="utf-8")
+            d0 = plat_mod._engine_code_digest(eng)
+            (eng / "internal" / "data" / "catalog.json").write_text("{\"v\":2}", encoding="utf-8")
+            d1 = plat_mod._engine_code_digest(eng)
+            self.assertNotEqual(d0, d1)
+            (eng / "go.mod").write_text("module x\ngo 1.25.1\n", encoding="utf-8")
+            self.assertNotEqual(d1, plat_mod._engine_code_digest(eng))
+
+    def test_gate_rejects_unaccepted_freeze_and_side_mismatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ws = root / "firefight@A"
+            ws.mkdir()
+            service.issue(ws, 1)
+            write_candidate(ws, "v1")
+            (ws / "deployment.json").write_text("{bad-json", encoding="utf-8")
+            f = service.freeze(ws, 1)
+            self.assertFalse(f["accepted"])
+            called = []
+            out = backend.contest_pipeline(
+                [(ws, "firefight@A", "bot/main.go", "")], 1, scope="test",
+                root=root, record_base=root / "rb",
+                runner=lambda spec, ctx: called.append(1), go_exe="go",
+            )
+            self.assertIsNone(out)
+            self.assertEqual(called, [])
+            applies, entries = tstore.side_deployment_entries(
+                {"version": 1, "side": "blue", "deployments": {"u": [1, 2]}}, "m1", "red")
+            self.assertFalse(applies)
+            self.assertEqual(entries, {})
+
+    def test_judge_output_parser_rejects_mismatch_and_handles_void(self):
+        import judge_runner
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            spec = {"map_id": "m1", "seed": 3, "turns": 2, "blue": "A", "red": "B",
+                    "result_json": str(td / "r.json"), "replay_json": str(td / "v.json")}
+            rp, vp, jp = Path(spec["result_json"]), Path(spec["replay_json"]), Path(judge_runner.judge_report_path(spec))
+            tstore.write_json_atomic(jp, {"final": {"winner": "void", "verdict": "J-VOID", "reason": "both"}, "engine": {}})
+            out = judge_runner.parse_judge_outputs(spec, jp, 4, "", str(td / "l.log"))
+            self.assertFalse(out["ok"])
+            self.assertTrue(out["void"])
+
+            tstore.write_json_atomic(rp, {"winner": "blue", "verdict": "score", "blue": "A", "red": "B",
+                                          "map_id": "m1", "seed": 3})
+            tstore.write_json_atomic(vp, {"outcome": {"winner": "blue"}})
+            tstore.write_json_atomic(jp, {"final": {"winner": "red", "verdict": "score"},
+                                          "engine": {"winner": "blue"}, "seed": 3})
+            out2 = judge_runner.parse_judge_outputs(spec, jp, 0, "", str(td / "l.log"))
+            self.assertFalse(out2["ok"])
+
+    @unittest.skipIf(sys.platform.startswith("win"), "POSIX 进程组语义")
+    def test_kill_process_tree_does_not_touch_caller_group(self):
+        import subprocess
+        from procutil import kill_process_tree, popen_group_kwargs
+        own_pgid = os.getpgrp()
+        code = ("import subprocess,time; c=subprocess.Popen(['sleep','30']); "
+                "print(c.pid, flush=True); time.sleep(30)")
+        p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True, **popen_group_kwargs())
+        child_pid = int(p.stdout.readline().strip())
+        kill_process_tree(p)
+        p.wait(timeout=5)
+        self.assertIsNotNone(p.poll())
+        self.assertEqual(os.getpgrp(), own_pgid)
+        # 子进程已不处于运行状态（已退出或短暂僵尸待回收）
+        st = subprocess.run(["ps", "-o", "stat=", "-p", str(child_pid)], capture_output=True, text=True).stdout.strip()
+        self.assertTrue(not st or st.startswith("Z"), f"孙进程仍在运行：{st}")
 
 
 if __name__ == "__main__":

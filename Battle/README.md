@@ -25,7 +25,7 @@ M8 正式选手包打包与首场试跑尚未执行。因此正式引擎、规�
 | 项 | 当前所在 | 迁入条件 | 当前进度 |
 |---|---|---|---|
 | 比赛规则 `RULES.md` | [Dev/Docs/RULES.md](../Dev/Docs/RULES.md) | 规则冻结为 v1.0、数值标定完成 | v0.12 草案迭代中 |
-| 引擎与 `arena` | [Dev/Src_go/](../Dev/Src_go/) | 规则冻结 v1.0、数值标定完成 | M3–M7 功能（含 `internal/judge` 与 `arena judge`）已在开发线落地；规则仍为草案 |
+| 引擎与 `arena` | [Dev/Src_go/](../Dev/Src_go/) | 规则冻结 v1.0、数值标定完成 | M3–M7 功能（含 `internal/judge`、`arena judge`、`arena preflight`，裁判台已统一接入 `arena judge`）已在开发线落地；规则仍为草案 |
 | 选手包 `workspace/` | [Dev/Src_go/workspace/](../Dev/Src_go/workspace/) | 规则冻结 v1.0（协议 v2 已定型） | 模板 bot 可用，暂在 `Dev/Src_go/workspace/` |
 | 赛程与裁判台工具 | [Dev/Src_go/tournament/](../Dev/Src_go/tournament/) 与 [裁判台/](../裁判台/) | 规则冻结 v1.0 后随正式包一并发布 | M7 上下半场、自测平台与三保险存储已跑通 |
 

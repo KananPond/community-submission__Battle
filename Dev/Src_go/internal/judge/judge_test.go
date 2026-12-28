@@ -69,21 +69,46 @@ func runHelper(mode string) {
 		case "badjson_once":
 			if frames == 1 {
 				_, _ = out.WriteString("oops not json\n")
+				_ = out.Flush()
+				continue
 			}
 			writeOrders(out, emptyOrders())
 		case "bigline":
 			if frames == 1 {
 				_, _ = out.WriteString(strings.Repeat("x", 300) + "\n")
+				_ = out.Flush()
+				continue
 			}
 			writeOrders(out, emptyOrders())
 		case "invalidframe":
 			if frames == 1 {
 				_, _ = out.WriteString("{\"version\":\"bad\"}\n")
+				_ = out.Flush()
+				continue
 			}
 			writeOrders(out, emptyOrders())
 		case "nullorders":
-			_, _ = out.WriteString("{\"version\":2,\"orders\":null}\n")
-			_ = out.Flush()
+			if frames == 1 {
+				_, _ = out.WriteString("{\"version\":2,\"orders\":null}\n")
+				_ = out.Flush()
+				continue
+			}
+			writeOrders(out, emptyOrders())
+		case "mixedtyped":
+			if frames == 1 {
+				u := state.Units[0]
+				payload := map[string]any{"version": protocol.ProtocolVersion, "orders": []any{
+					firstUnitMove(state),
+					map[string]any{"unit": 123, "type": "posture"},
+					map[string]any{"unit": u.ID, "type": "posture", "value": protocol.PostureCombat},
+				}}
+				b, _ := json.Marshal(payload)
+				_, _ = out.Write(b)
+				_ = out.WriteByte('\n')
+				_ = out.Flush()
+			} else {
+				writeOrders(out, emptyOrders())
+			}
 		case "crash":
 			fmt.Fprintln(os.Stderr, "boom from helper")
 			os.Exit(3)
@@ -326,7 +351,7 @@ func TestMixedOrdersDropInvalidKeepValid(t *testing.T) {
 	}
 }
 
-func TestInvalidJSONRecoversSameTurn(t *testing.T) {
+func TestInvalidJSONAdvancesNextTurnWithoutTimeout(t *testing.T) {
 	policy := DefaultPolicy()
 	policy.TurnTimeout = 2 * time.Second
 	policy.Rerun = false
@@ -334,7 +359,7 @@ func TestInvalidJSONRecoversSameTurn(t *testing.T) {
 		Scenario: testScenario(),
 		Blue:     helperFactory(t, "badjson_once", "badjson-blue", policy),
 		Red:      helperFactory(t, "echo", "echo-red", policy),
-		MaxTurns: 1,
+		MaxTurns: 2,
 		Policy:   policy,
 	})
 	if err != nil {
@@ -344,8 +369,8 @@ func TestInvalidJSONRecoversSameTurn(t *testing.T) {
 		rep.Blue.ViolationLog[0].Kind != ViolationInvalidJSON {
 		t.Fatalf("应记录 1 次 invalid_json：%+v", rep.Blue)
 	}
-	if rep.Blue.Responses != 1 || rep.Blue.Timeouts != 0 {
-		t.Fatalf("同一回合后续合法行应被采纳：%+v", rep.Blue)
+	if rep.Blue.Turns != 2 || rep.Blue.Responses != 1 || rep.Blue.Timeouts != 0 || rep.Blue.MaxMS >= 2000 {
+		t.Fatalf("坏行应只作废本回合并在下一回合正常对齐：%+v", rep.Blue)
 	}
 	if rep.Rerun == nil || rep.Rerun.Checked {
 		t.Fatalf("Rerun=false 应反映在报告里：%+v", rep.Rerun)
@@ -550,7 +575,7 @@ func TestLineTooLongAndInvalidFrameRecover(t *testing.T) {
 		Scenario: testScenario(),
 		Blue:     helperFactory(t, "bigline", "big-blue", policy),
 		Red:      helperFactory(t, "echo", "echo-red", policy),
-		MaxTurns: 1,
+		MaxTurns: 2,
 		Policy:   policy,
 	})
 	if err != nil {
@@ -559,15 +584,15 @@ func TestLineTooLongAndInvalidFrameRecover(t *testing.T) {
 	if rep.Blue.Violations != 1 || rep.Blue.ViolationLog[0].Kind != ViolationLineTooLong {
 		t.Fatalf("超长行应记 line_too_long：%+v", rep.Blue)
 	}
-	if rep.Blue.Responses != 1 {
-		t.Fatalf("超长行之后的合法行应被采纳：%+v", rep.Blue)
+	if rep.Blue.Responses != 1 || rep.Blue.Timeouts != 0 {
+		t.Fatalf("超长行应在下一回合恢复且不超时：%+v", rep.Blue)
 	}
 
 	rep2, _, err := Run(Config{
 		Scenario: testScenario(),
 		Blue:     helperFactory(t, "invalidframe", "frame-blue", policy),
 		Red:      helperFactory(t, "echo", "echo-red", policy),
-		MaxTurns: 1,
+		MaxTurns: 2,
 		Policy:   policy,
 	})
 	if err != nil {
@@ -576,8 +601,8 @@ func TestLineTooLongAndInvalidFrameRecover(t *testing.T) {
 	if rep2.Blue.Violations != 1 || rep2.Blue.ViolationLog[0].Kind != ViolationInvalidFrame {
 		t.Fatalf("缺 orders 数组应记 invalid_frame：%+v", rep2.Blue)
 	}
-	if rep2.Blue.Responses != 1 {
-		t.Fatalf("非法帧之后的合法帧应被采纳：%+v", rep2.Blue)
+	if rep2.Blue.Responses != 1 || rep2.Blue.Timeouts != 0 {
+		t.Fatalf("非法帧之后应下一回合恢复且不超时：%+v", rep2.Blue)
 	}
 }
 
@@ -797,20 +822,25 @@ func TestSanitizeOrdersUnit(t *testing.T) {
 	if frameViol == nil || frameViol.Kind != ViolationInvalidFrame || len(clean.Orders) != 0 {
 		t.Fatalf("版本不符应整帧丢弃：frame=%+v clean=%+v", frameViol, clean)
 	}
-	// 与引擎口径一致：nil orders（null / 缺省）按空命令处理，不记违规
+	// 协议 R-9.2 要求 orders 必须是数组：null / 缺省整帧拒绝，但不得拖成超时
 	clean, frameViol, viols = sanitizeOrders(&protocol.Orders{}, st, protocol.DefaultGrid, 1)
-	if frameViol != nil || len(clean.Orders) != 0 || len(viols) != 0 {
-		t.Fatalf("nil orders 应按空命令处理：frame=%+v viols=%+v clean=%+v", frameViol, viols, clean)
+	if frameViol == nil || frameViol.Kind != ViolationInvalidFrame || len(clean.Orders) != 0 || len(viols) != 0 {
+		t.Fatalf("nil orders 应整帧拒绝：frame=%+v viols=%+v clean=%+v", frameViol, viols, clean)
 	}
-	raw, _ := json.Marshal(clean)
+	raw, _ := json.Marshal(emptyOrders())
 	if !strings.Contains(string(raw), `"orders":[]`) {
 		t.Fatalf("空命令序列化应为 orders:[]：%s", raw)
 	}
+	// 内置 SimpleBot 即使没有单位可下单也必须输出非 nil 数组
+	simpleOut, err := bots.NewMediumBot(protocol.SideBlue).Plan(&protocol.State{})
+	if err != nil || simpleOut.Orders == nil {
+		t.Fatalf("内置 medium bot 应输出非 nil orders 数组：out=%+v err=%v", simpleOut, err)
+	}
 }
 
-func TestNullOrdersAreAcceptedWithoutTimeout(t *testing.T) {
+func TestNullOrdersFrameViolatedOnceWithoutTimeout(t *testing.T) {
 	policy := DefaultPolicy()
-	policy.TurnTimeout = 500 * time.Millisecond
+	policy.TurnTimeout = 2 * time.Second
 	policy.Rerun = false
 	rep, rec, err := Run(Config{
 		Scenario: testScenario(),
@@ -822,13 +852,32 @@ func TestNullOrdersAreAcceptedWithoutTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run 失败：%v", err)
 	}
-	if rep.Blue.Violations != 0 || rep.Blue.Timeouts != 0 || rep.Blue.Crashed || rep.Blue.Forfeited {
-		t.Fatalf("orders:null 不应产生违规或超时：%+v", rep.Blue)
+	if rep.Blue.Violations != 1 || rep.Blue.ViolationLog[0].Kind != ViolationInvalidFrame || rep.Blue.Timeouts != 0 {
+		t.Fatalf("orders:null 应记一次违规且不超时：%+v", rep.Blue)
 	}
-	if rep.Blue.Responses != 2 || len(rep.Blue.PlanTimesMS) != 2 || rep.Blue.MaxMS >= 500 {
-		t.Fatalf("orders:null 应当回合内立即响应：%+v", rep.Blue)
+	if rep.Blue.Responses != 1 || len(rec.Turns) != 2 {
+		t.Fatalf("下一回合应正常接收：%+v", rep.Blue)
 	}
-	if len(rec.Turns) != 2 || len(rec.Turns[0].BlueOrders.Orders) != 0 {
-		t.Fatalf("回放应记录空命令：%+v", rec.Turns)
+}
+
+func TestMalformedOrderKeepsTypedSiblings(t *testing.T) {
+	policy := DefaultPolicy()
+	policy.TurnTimeout = 2 * time.Second
+	policy.Rerun = false
+	rep, rec, err := Run(Config{
+		Scenario: testScenario(),
+		Blue:     helperFactory(t, "mixedtyped", "mixed-typed-blue", policy),
+		Red:      helperFactory(t, "echo", "echo-red", policy),
+		MaxTurns: 1,
+		Policy:   policy,
+	})
+	if err != nil {
+		t.Fatalf("Run 失败：%v", err)
+	}
+	if rep.Blue.InvalidOrders != 1 || rep.Blue.Timeouts != 0 {
+		t.Fatalf("类型错误的命令应只丢一条：%+v", rep.Blue)
+	}
+	if len(rec.Turns[0].BlueOrders.Orders) != 2 {
+		t.Fatalf("同帧两条合法命令应保留：%+v", rec.Turns[0].BlueOrders)
 	}
 }

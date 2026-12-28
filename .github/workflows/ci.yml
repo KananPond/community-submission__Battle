@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+      - name: Build, vet and test Go engine and judge
+        working-directory: Dev/Src_go
+        run: |
+          go build ./...
+          go vet ./...
+          go test ./... -count=1
+
+  js-reference:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Test and check JS reference implementation
+        working-directory: Dev/Exp_js
+        run: |
+          npm test
+          npm run check
+
+  referee-and-tooling:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python unit tests and map-index all-or-nothing tests
+        run: |
+          python -m unittest discover -s 裁判台 -p 'test*.py'
+          python -m unittest tools/test_atlas_index.py
+      - name: Map index reproducibility
+        run: |
+          python tools/atlas_index.py
+          git diff --exit-code -- Dev/Maps/index.json Dev/Maps/index.html Dev/Maps/CATALOG.md \
+            Dev/Src_go/Maps/index.json Dev/Src_go/Maps/index.html Dev/Src_go/Maps/CATALOG.md \
+            Battle/Maps/index.json Battle/Maps/index.html Battle/Maps/CATALOG.md
+      - name: Real-engine M7 + judge + preflight end-to-end
+        run: python -X utf8 裁判台/test_m7_e2e.py

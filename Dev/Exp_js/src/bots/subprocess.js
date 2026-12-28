@@ -1,8 +1,8 @@
 /**
  * 子进程 bot 适配器：真正走 R-8.4 的 stdin/stdout 逐行 JSON。
  *
- * 与 demo.js 的区别是**长连接**——一个 bot 进程从开局活到结束，每回合读一帧 State、
- * 回一帧 Orders。这也是将来 Go 引擎接同一个 bot 的方式。
+ * 一个 bot 进程从开局活到结束，每回合读一帧 State、回一帧 Orders。
+ * 进程退出监听 close（stdio 排空后触发），避免 exit 提前关闭等待队列丢掉最后一段输出。
  */
 
 import { spawn } from 'node:child_process';
@@ -19,12 +19,33 @@ import { encodeLine } from '../protocol/codec.js';
  * @param {string} [p.cwd]
  */
 export function createSubprocessBot({ command, args = [], name = 'subprocess', timeoutMs = 8000, cwd }) {
-  const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'inherit'], cwd });
+  const child = spawn(command, args, {
+    stdio: ['pipe', 'pipe', 'inherit'],
+    cwd,
+    detached: process.platform !== 'win32',
+  });
   const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
 
-  /** @type {((line:string)=>void)[]} */
+  /** @type {((line:string|null)=>void)[]} */
   const waiters = [];
   let closed = false;
+
+  const killChild = () => {
+    closed = true;
+    try {
+      if (process.platform !== 'win32' && child.pid) {
+        process.kill(-child.pid, 'SIGKILL');
+        return;
+      }
+    } catch {
+      /* 回退到单进程 kill */
+    }
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      /* 已经退出 */
+    }
+  };
 
   rl.on('line', (line) => {
     const w = waiters.shift();
@@ -34,10 +55,10 @@ export function createSubprocessBot({ command, args = [], name = 'subprocess', t
     closed = true;
     for (const w of waiters.splice(0)) w(null);
   };
-  child.on('exit', onClose);
+  child.on('close', onClose); // 等 stdout/stderr 都关闭后再唤醒剩余 waiter，避免丢末帧
   child.on('error', onClose);
   child.stdin.on('error', () => {
-    /* 进程刚死，EPIPE：下一帧 closed 兜底 */
+    /* EPIPE 由 write 回调处理，唤醒当前 waiter */
   });
 
   return {
@@ -45,32 +66,34 @@ export function createSubprocessBot({ command, args = [], name = 'subprocess', t
     async plan(view) {
       if (closed) return { orders: [] };
       const line = encodeLine(view);
-      try {
-        child.stdin.write(`${line}\n`);
-      } catch {
-        return { orders: [] }; // 进程刚死，EPIPE
-      }
-
       const text = await new Promise((resolve) => {
-        const waiter = (l) => {
+        let settled = false;
+        const finish = (val) => {
+          if (settled) return;
+          settled = true;
           clearTimeout(timer);
-          resolve(l);
-        };
-        const timer = setTimeout(() => {
           const i = waiters.indexOf(waiter);
           if (i >= 0) waiters.splice(i, 1);
-          // 超时即终止进程。协议无帧号，迟到回复可能乱序到达，
-          // 留着进程无法把它和后续帧的回复区分开，会永久错位一帧；
-          // 终止后 closed 兜底，本局后续回合按空命令处理。
-          closed = true;
-          try {
-            child.kill();
-          } catch {
-            /* 已经退了 */
-          }
-          resolve(null);
+          resolve(val);
+        };
+        const waiter = (l) => finish(l);
+        const timer = setTimeout(() => {
+          // 超时即终止进程：协议无帧号，留着进程会让迟到回复永久错位。
+          killChild();
+          finish(null);
         }, timeoutMs);
         waiters.push(waiter);
+        try {
+          child.stdin.write(`${line}\n`, (err) => {
+            if (err) {
+              killChild();
+              finish(null);
+            }
+          });
+        } catch {
+          killChild();
+          finish(null);
+        }
       });
 
       if (text === null) return { orders: [] };
@@ -83,10 +106,11 @@ export function createSubprocessBot({ command, args = [], name = 'subprocess', t
     close() {
       try {
         child.stdin.end();
-        child.kill();
       } catch {
-        /* 已经退了 */
+        /* 已经退出 */
       }
+      killChild();
+      rl.close();
     },
   };
 }

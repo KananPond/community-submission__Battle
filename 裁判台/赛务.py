@@ -332,8 +332,9 @@ def prompt_text(ws: Path, half: int = 1) -> str:
         "2. 在源码目录或包根目录放置 `deployment.json`（格式见 `deployment.example.json`）：\n"
         "   单方格式 `{\"version\":1,\"map_id\":\"c01-burghaun\",\"deployments\":{\"<单位ID>\":[col,row]}}`；\n"
         "   多地图用 `{\"version\":1,\"maps\":{\"c01-burghaun\":{\"blue\":{\"u1\":[c,r]}},\"c02-langenschwarz\":{...}}}}`。\n"
-        "   **提示**：key 优先写你 `orbat.json` 里的**不带 b-/r- 前缀的单位 id**（也可用 `arena scenario` 输出的场景 `id`），"
-        "并放进单个 `\"deployments\"` 块——这样换边局你的 bot 换到另一方时同一套相对部署也能套用。\n"
+        "   **提示**：单位 key 优先写 `orbat.json` 里的**不带 b-/r- 前缀的单位 id**；蓝/红初始区域并不相同，"
+        "推荐按 `blue` / `red` 分块（或 `maps` 按图区分）分别给出坐标。带 `\"side\":\"blue\"` 的单方文件不会套到红方，"
+        "绑定其他地图的条目在本图回退默认摆位。\n"
         "3. 引擎校验：每个指定格必须在**本方初始区域多边形内**、地形可通行（不能下水/进禁入建筑）、同格堆叠不超过 3。"
         "**未列出的单位（或不交 deployment.json）由引擎在初始区域内按兵种深度自动摆位**，保证比赛一定能跑。\n"
         "4. 赛前自检部署文件：把 `--deployment deployment.json`（或 `--deployment-blue`/`--deployment-red`）加给 `arena scenario`，"
@@ -658,6 +659,8 @@ def start(ws: Path, half: int = 1, target_min: float | None = None, limit_min: f
     now = time.time()
     if hr.get("frozen"):
         raise NotReady("第 %d 半场已收卷封存，不能重新计时（如需重赛请先由裁判显式重置该半场）。" % h)
+    if isinstance(hr.get("started_at"), (int, float)):
+        raise NotReady("第 %d 半场计时已经开始，重复点击开始不会重置计时；暂停后请使用继续。" % h)
     hr.update({
         "started_at": now, "paused_at": None, "paused_seconds": 0.0,
         "target_min": float(target_min or HALF_TARGET_MIN[h]),
@@ -696,14 +699,19 @@ def resume(ws: Path, half: int = 1) -> None:
 
 
 def reset_half_timer(ws: Path, half: int) -> None:
-    """裁判显式解除某半场的收卷冻结以便重赛/重新计时（历史 submissions 快照与 DB 冻结记录不删除）。"""
+    """裁判显式解除某半场的收卷冻结以便重赛/重新计时（旧快照留档但不再作为有效封卷）。"""
+    h = _norm_half(half)
     rec = load(ws)
-    hr = _half_rec(rec, _norm_half(half), create=True)
+    hr = _half_rec(rec, h, create=True)
     hr.pop("frozen", None)
     hr["started_at"] = None
     hr["paused_at"] = None
     hr["paused_seconds"] = 0.0
     save(ws, rec)
+    receipt = half_freeze_dir(ws, h) / "交卷记录.json"
+    if receipt.is_file():
+        archived = receipt.with_name("交卷记录.reset-%d.json" % time.time_ns())
+        receipt.rename(archived)
 
 
 def _copy_bot_source(src_dir: Path, dst_dir: Path) -> tuple[int, int]:
@@ -732,17 +740,22 @@ def freeze(ws: Path, half: int = 1) -> dict:
     """收卷封存：冻结 bot 源码与 orbat.json 到 <ws>/submissions/halfN/，计算树 SHA-256 并写状态。"""
     ws = Path(ws)
     h = _norm_half(half)
+    rec0 = load(ws)
+    hr0 = _half_rec(rec0, h, create=True)
+    if hr0.get("frozen"):
+        raise NotReady("第 %d 半场已收卷封存；如需重赛请由裁判先显式重置该半场。" % h)
     used = elapsed_seconds(ws, h) / 60.0
-    limit = float(_half_rec(load(ws), h).get("limit_min", HALF_LIMIT_MIN[h]))
+    limit = float(hr0.get("limit_min", HALF_LIMIT_MIN[h]))
     src, entry = main_source_dir(ws)
     out = half_freeze_dir(ws, h)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True, exist_ok=True)
     code_dir = out / "src"
+    frozen_at = time.time()
 
     info = {
-        "half": h, "frozen_at": time.time(), "used_minutes": round(used, 3),
+        "half": h, "frozen_at": frozen_at, "used_minutes": round(used, 3),
         "limit_minutes": limit, "missing_submission": src is None,
         "is_template": submission_is_template(ws) if src else False,
         "accepted": src is not None and used <= limit + 1e-6,
@@ -754,8 +767,10 @@ def freeze(ws: Path, half: int = 1) -> dict:
         orbat_sha = None
         country = orbat_country(orbat_src, "CN")
         if orbat_src is not None:
-            orbat_dst = out / "orbat.json"
-            shutil.copy2(orbat_src, orbat_dst)
+            # 放进 code_dir（即快照根）后再算 tree_sha：改编制必须改变冻结哈希与 match_key。
+            orbat_dst = code_dir / "orbat.json"
+            if orbat_src.resolve() != orbat_dst.resolve():
+                shutil.copy2(orbat_src, orbat_dst)
             orbat_sha = tstore.sha256_file(orbat_dst)
         # deployment.json（赛前自选部署）一并冻结进 code_dir，计入树哈希
         dep_src = find_deployment_file(ws, src)
@@ -786,5 +801,7 @@ def freeze(ws: Path, half: int = 1) -> dict:
     rec = load(ws)
     hr = _half_rec(rec, h, create=True)
     hr["frozen"] = info
+    if isinstance(hr.get("started_at"), (int, float)) and not isinstance(hr.get("paused_at"), (int, float)):
+        hr["paused_at"] = frozen_at  # 收卷即停表，elapsed_seconds 不再随墙钟增长
     save(ws, rec)
     return info

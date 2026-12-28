@@ -87,6 +87,12 @@ def _engine_code_digest(engine: Path) -> str:
         if rel.startswith("workspace/") or rel.startswith("bin/"):
             continue
         entries.append([rel, tstore.sha256_file(p)])
+    # 引擎行为还依赖编译期嵌入的 catalog.json 与 go.mod，变更后必须触发重编。
+    for rel in ("internal/data/catalog.json", "go.mod"):
+        p = engine / rel
+        if p.is_file():
+            entries.append([rel, tstore.sha256_file(p)])
+    entries.sort(key=lambda x: x[0])
     return tstore.digest_obj(entries)
 
 
@@ -120,13 +126,16 @@ def compile_bot_exe(source_dir: Path, tree_sha: str, cache_root: Path,
                     engine_dir: Path, go_exe: str | None = None) -> Path:
     """把冻结/候选源码目录里的 package main 源码编译成 bot 可执行文件（按源码树 SHA-256 缓存）。"""
     source_dir = Path(source_dir)
-    cache_root = Path(cache_root) / tree_sha[:32]
+    engine_dir = Path(engine_dir).resolve()
+    engine_digest = _engine_code_digest(engine_dir)
+    cache_root = Path(cache_root) / f"{tree_sha[:24]}-{engine_digest[:16]}"
     exe_name = "bot.exe" if os.name == "nt" else "bot"
     cached = cache_root / exe_name
     ok_file = cache_root / "build-ok.json"
     if cached.is_file() and ok_file.is_file():
         try:
-            if json.loads(ok_file.read_text(encoding="utf-8")).get("tree_sha256") == tree_sha:
+            meta = json.loads(ok_file.read_text(encoding="utf-8"))
+            if meta.get("tree_sha256") == tree_sha and meta.get("engine_digest") == engine_digest:
                 return cached
         except Exception:  # noqa: BLE001
             pass
@@ -153,10 +162,10 @@ def compile_bot_exe(source_dir: Path, tree_sha: str, cache_root: Path,
         if p.returncode != 0:
             raise PlatformError("BOT_BUILD_FAIL", "bot 编译失败（%s）：\n%s" % (
                 tree_sha[:12], (p.stderr or p.stdout)[-2000:]))
-        final_tmp = cache_root / (exe_name + ".tmp")
+        final_tmp = cache_root / (exe_name + ".%d.tmp" % time.time_ns())
         shutil.copy2(tmp_exe, final_tmp)
         os.replace(final_tmp, cached)
-    tstore.write_json_atomic(ok_file, {"tree_sha256": tree_sha, "built_at": time.time()})
+    tstore.write_json_atomic(ok_file, {"tree_sha256": tree_sha, "engine_digest": engine_digest, "built_at": time.time()})
     return cached
 
 
@@ -208,48 +217,15 @@ def competition_map_pool(engine_dir: Path) -> list[str]:
 
 # ---------------------------------------------------------------- 默认对局执行器（arena 纯 CLI）
 def run_arena_cli(arena_bin: Path, engine_dir: Path, maps_dir: Path, spec: dict, timeout: float) -> dict:
+    """自测单局与正式赛统一走 arena judge；J-VOID 视为未产出有效成绩（触发退分）。"""
+    import judge_runner
+
     rp = Path(spec["result_json"])
     vp = Path(spec["replay_json"])
     rp.parent.mkdir(parents=True, exist_ok=True)
     vp.parent.mkdir(parents=True, exist_ok=True)
-    argv = [str(arena_bin), "run", "--map", spec["map_id"], "--map-dir", str(maps_dir),
-            "--seed", str(int(spec["seed"])), "--turns", str(int(spec["turns"])),
-            "--blue", spec.get("blue_country", "CN"), "--red", spec.get("red_country", "RU"),
-            "--blue-name", spec["blue"], "--red-name", spec["red"],
-            "--record", str(vp), "--result-json", str(rp)]
-    if spec.get("blue_bot"):
-        argv += ["--bot-blue", str(spec["blue_bot"])]
-        if spec.get("blue_level"):
-            argv += ["--blue-level", spec["blue_level"]]
-        if spec.get("blue_orbat"):
-            argv += ["--orbat-blue", str(spec["blue_orbat"])]
-        if spec.get("blue_deployment"):
-            argv += ["--deployment-blue", str(spec["blue_deployment"])]
-    else:
-        argv += ["--blue-level", spec.get("blue_level") or "medium"]
-    if spec.get("red_bot"):
-        argv += ["--bot-red", str(spec["red_bot"])]
-        if spec.get("red_level"):
-            argv += ["--red-level", spec["red_level"]]
-        if spec.get("red_orbat"):
-            argv += ["--orbat-red", str(spec["red_orbat"])]
-        if spec.get("red_deployment"):
-            argv += ["--deployment-red", str(spec["red_deployment"])]
-    else:
-        argv += ["--red-level", spec.get("red_level") or "medium"]
-    try:
-        p = subprocess.run(argv, cwd=str(engine_dir), capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": "arena 对局超过墙钟上限 %ds 被终止" % int(timeout)}
-    if p.returncode != 0 or not rp.is_file():
-        return {"ok": False, "error": "arena run 退出码 %s：%s" % (p.returncode, (p.stderr or p.stdout)[-1200:])}
-    try:
-        mr = tstore.read_json(rp)
-        rf = tstore.read_json(vp)
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": "结果或回放 JSON 读取失败：%s" % e}
-    return {"ok": True, "result": mr, "replay": rf, "stdout_tail": (p.stdout or "")[-600:]}
+    log_path = spec.get("log_path") or str(rp.with_suffix(".log"))
+    return judge_runner.run_judge_process(arena_bin, engine_dir, maps_dir, spec, timeout, log_path)
 
 
 def render_replay_html(arena_bin: Path, engine_dir: Path, replay_path: Path, html_path: Path) -> bool:
@@ -495,7 +471,7 @@ class SelftestPlatform:
             res = self.runner(spec, timeout_s)
             if not res.get("ok"):
                 self.store.refund_selftest(self.contestant, unit_cost, {
-                    "run_id": run_id, "reason": "engine_or_arena_failure",
+                    "run_id": run_id, "reason": ("judge_void" if res.get("void") else "engine_or_arena_failure"),
                     "ledger_entry": ledger_entry["entry_id"] if ledger_entry else None})
                 self.store.write_ledger_mirror()
                 stopped_reason = "ENGINE_ERROR"

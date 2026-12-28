@@ -178,6 +178,9 @@ func TestLoadMatchRecordsFormatsAndStateRoundTrip(t *testing.T) {
 	}
 	_ = os.WriteFile(filepath.Join(dir, "02.jsonl"), append(line2, '\n'), 0o644)
 	_ = os.WriteFile(filepath.Join(dir, "ratings.json"), []byte(`{"players":{}}`), 0o644) // 目录扫描跳过
+	_ = os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"game":"firefight"}`), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "summary.json"), []byte(`{"status":"complete-frozen"}`), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "01.judge.json"), []byte(`{"version":1,"final":{"verdict":"J-FORFEIT"}}`), 0o644)
 
 	recs, err := rating.LoadMatchRecords([]string{dir})
 	if err != nil || len(recs) != 2 {

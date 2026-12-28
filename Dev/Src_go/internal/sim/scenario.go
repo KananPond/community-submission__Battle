@@ -244,6 +244,7 @@ func CreateScenario(cfg ScenarioConfig) (*Scenario, error) {
 		if err != nil {
 			return nil, err
 		}
+		cfg.MapID = m.ID
 	}
 
 	blueComp, blueCanon, err := resolveSideOrbat(cfg.BlueOrbat, cfg.BlueCountry, cat)

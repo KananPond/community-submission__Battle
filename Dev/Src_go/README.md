@@ -37,7 +37,18 @@ go run ./cmd/arena judge --bot-blue ./mybot.exe --red-level strong --turns 60 \
   --turn-timeout 8s --max-violations 10 --report judge-report.json
 ```
 
-`arena judge` 用全新场景与 bot 实例跑两遍（`--no-rerun` 可关闭复核，仅供调试，正式赛应开启）：超时按 R-8.3 终止进程并对该回合及后续回合下发空命令；崩溃/非零退出/对局中途提前退出/累计违规超过上限判负；非法 JSON 行/非法帧记违规，非法命令逐条丢弃并保留同帧合法命令；两次结果不一致时按首差异帧命令归责，引擎自身不一致判 `J-VOID`；stderr 只收尾部诊断，不影响判定。报告 JSON 含策略快照、双方用时/违规统计、判罚记录、复核结果与最终裁定（引擎判定或 `J-FORFEIT` / `J-NONDET` / `J-VOID`）。超时与违规上限仍是 RULES §10 的 TBD 参数，当前暂用默认值 8s / 10 次。
+`arena judge` 用全新场景与 bot 实例跑两遍（`--no-rerun` 可关闭复核，仅供调试，正式赛应开启）：超时按 R-8.3 终止进程并对该回合及后续回合下发空命令；崩溃/非零退出/对局中途提前退出/累计违规超过上限判负；坏 JSON 行/超长行/非法帧记一次违规并立即结束本回合（下一行进入下一回合，不再拖成超时）；命令字段类型错误与内容非法都逐条丢弃并保留同帧合法命令；两次结果不一致时按首差异帧命令归责，双方判罚或引擎不一致判 `J-VOID`；stderr 只收尾部诊断，不影响判定。`--result-json` 在非 void 对局输出按 `Final` 裁定改写的 `MatchRecord`（J-VOID 以退出码 4 拒绝产出计分文件，但保留 `--report` 和 `--record`）。
+
+### 交卷准入预检 `arena preflight`
+
+```bash
+go run ./cmd/arena preflight --bot ./mybot.exe --orbat orbat.json --deployment deployment.json \
+  --map-pool d01,d02,d03 --probe-turns 4 --turn-timeout 3s --out admission.json
+```
+
+预检先用 ORBAT 校验器与逐图/逐方部署解析检查配置（不适用的地图或单方条目回退默认摆位），再以候选 bot 的蓝、红两种身份各跑一遍，检查超时、崩溃/判负、任何协议违规、两次运行是否逐帧一致，以及两跑 `replay.Verify` 回放复核。`admission.json` 固化 bot / ORBAT / deployment 的 SHA-256、策略快照与逐图逐项原因。退出码：`0` ADMIT、`3` REJECT（选手不合格）、`2` 参数或引擎基础设施故障。裁判台 `check_workspace` 自检直接使用该预检；裁判台正式局与自测局统一使用 `arena judge`。
+
+Go 最低版本为 **1.25**（`go.mod` 与 CI 同步），无第三方 Go 依赖。
 
 ### 自定义 ORBAT 与基准档位
 
@@ -153,7 +164,7 @@ go run ./cmd/arena rate --in results_period2 --state ladder-out/ratings.json --o
 - `BuildSeries(records)` / `Evaluate(records, prior, opts, cfg)`：R-1.5 小系列与完整一轮评估；
 - `LoadMatchRecords(paths)` / `LoadStateFile(path)` / `SaveMatchRecord(path, rec)` / `SaveEvaluation(dir, ev)` / `RenderSVG` / `RenderHTML`。
 
-无第三方 Go 依赖，Go ≥ 1.21 即可。
+无第三方 Go 依赖，Go ≥ 1.25 即可（离线构建可设 `GOTOOLCHAIN=local`）。
 
 ### 推演想定与赛前自选部署（M7）
 
@@ -172,7 +183,7 @@ go run ./cmd/arena run --map d01-demerthin --deployment-blue deploy.json --turns
 
 | 路径 | 内容 | 状态 |
 |---|---|---|
-| `cmd/arena/` | 命令行入口：`run` / `judge` / `replay` / `rate` / `scenario` / `check` / `list` / `data` | 已实现 |
+| `cmd/arena/` | 命令行入口：`run` / `judge` / `preflight` / `replay` / `rate` / `scenario` / `check` / `list` / `data` | 已实现 |
 | `internal/sim/` | 确定性模拟核心、ORBAT 场景装配、混编 `K`、`MatchInput.AfterTurn` 对局挂钩 | **已实现** |
 | `internal/protocol/` | 引擎 ↔ bot 的 stdin/stdout JSON 协议与字段校验 | **已实现** |
 | `internal/data/` | 装备目录（平台 / 班组 / 武器三层，逐条带置信度与出处） | **已实现** |

@@ -48,13 +48,14 @@
 - 验收：模板 bot 与基准 bot 能对打一局并出结果。
 - **已实现**：
   - `internal/judge`：`ProcessBot` 独立子进程托管（整进程树清理、写/读超时、逐行长度限制、stderr 仅尾部诊断）、`InProc` 统一校验内置 bot、`sanitizeOrders` 逐条丢弃非法命令并保留同帧合法命令、违规超限/崩溃/启动失败判罚、用时统计、同种子双跑确定性复核与首差异帧归责、最终裁定（引擎判定或 `J-FORFEIT` / `J-NONDET` / `J-VOID`）及机器可读 JSON 报告；`judge_test.go` 覆盖进程/超时/崩溃/违规/非确定性/双方判罚/引擎异常。
-  - `cmd/arena judge`：接入完整裁判流程，支持子进程 bot 或内置 medium/strong 基准、ORBAT/部署/地图参数、策略参数（`--turn-timeout` / `--max-violations` / `--max-line-bytes` / `--no-rerun`）、`--report` 与 `--record`。
+  - `cmd/arena judge`：接入完整裁判流程，支持子进程 bot 或内置 medium/strong 基准、ORBAT/部署/地图参数、策略参数（`--turn-timeout` / `--max-violations` / `--max-line-bytes` / `--no-rerun`）、`--report`、`--record` 与 `--result-json`（非 void 对局输出最终裁定对应的 `MatchRecord`）。
+  - `cmd/arena preflight`：统一交卷准入器（ORBAT/部署校验 + 蓝/红双侧实跑 + 任何违规/超时拒绝 + 重跑一致性 + 回放复核 + SHA-256 报告），退出码 `0/3/2`；裁判台自检已接入。
   - `workspace/本地对局.cmd` 已替换为可执行的本地编译/对局/回放脚本（与 `裁判台/赛务.py` 下发脚本一致）。
 - **规则草案机制（v0.11 + v0.12）已落地**：协议 v2、L1/L2 目标指示与禁盲打、反炮兵捕获、电战、无人机、战机池与制空检定、
   拔雷达、对空、V1–V5 / C1–C3 / 终局计分，JS 与 Go 两侧一致；地图为 150×150 / 15km 的 20 张图。v0.12 修对空裁决的目标选择与名额。
   决议与落地状态见 [Docs/DRAFT-CONFLICTS.md](Docs/DRAFT-CONFLICTS.md)。
 - **复核链复用**：回放文件已记录双方实际 `Orders` 与逐帧快照哈希，`arena judge` 已复用 `replay.Verify` 做确定性重算复核。
-- **边界**：RULES §10 第 22 项的超时/违规上限等仍为 TBD，暂按默认值 8s / 10 次；M7 裁判台目前仍通过 `arena run` + `bots.ProcessBot` 编排正式对局，尚未切到 `arena judge`。
+- **边界**：RULES §10 第 22 项的超时/违规上限等仍为 TBD，暂按默认值 8s / 10 次；M7 裁判台正式局与自测局已统一切到 `arena judge`（J-VOID 不计分/退分），与选手自检共用同一判罚口径。
 
 ## M4 编制与平衡（已完成）
 
@@ -142,7 +143,7 @@
   go run ./cmd/arena rate --in results --unit match --period sequential --tiers off --tau 0.6 --out-dir ladder-alt
   ```
 - **端到端实测**：4 个参赛配置（alpha/beta/gamma/delta）在同一自定义图上做循环赛、每对换边两局共 **12 局真实引擎对局**。默认 series/batch 结果：`alpha 1799.63 [S]`、`delta 1599.88 [A]`、`gamma 1400.12 [B]`、`beta 1200.37 [C]`（RD 均约 `227.74`）；同时验证了 `match/sequential/tiers off`、第二轮 `--state` 续算（条目/局数翻倍）、直接读取回放 JSON 出榜、两个不同文件名子进程 bot 身份与本地 gitignore 产物。HTML 经脚本语法检查和无头 Edge 运行时 DOM 与截图验证（4 行榜单、SVG 图和 6 组小系列卡片全部渲染）。
-- **边界说明**：M6 按 PLAN 在 Go 交付层完成，**不负责 M7 的赛程生成/编排**；`arena rate` 只消费已有对局结果。M7 的裁判台后端已另行落地（见下文），使用 `arena run --result-json` 与自身 R-1.5 / Glicko-2 参考实现。
+- **边界说明**：M6 按 PLAN 在 Go 交付层完成，**不负责 M7 的赛程生成/编排**；`arena rate` 只消费已有对局结果。M7 的裁判台后端已另行落地（见下文），正式局现统一调用 `arena judge --result-json --report --record`，结果经报告一致性核验后入库；R-1.5 / Glicko-2 保留 Python 参考实现并已过官方算例对拍。
 
 ## M7 赛事与标定
 
@@ -244,8 +245,8 @@ python platform/platform.py serve --debug --port 0                             #
 - 中国外贸数据置信度偏低，需持续补源。
 - 营级全单位 WEGO 对 bot 负荷大：限时 90~120 分钟并给足算力。
 - 150×150 大地图在现有 simple / strong 基准下前中期接触较慢，回放时长偏长；正式赛事地图/回合数与 bot 战术标定需在 M7 后续标定专项一并观察。
-- M3 的 `internal/judge` 与 `arena judge` 已实现，但 M7 裁判台当前仍通过 `arena run` + `bots.ProcessBot` 编排正式对局，尚未切到 `arena judge`；正式赛前需统一判罚口径并完成 RULES §10 的 TBD 标定（超时、违规上限等暂用默认值）。
+- M3 的 `internal/judge` / `arena judge` 与 M7 裁判台已统一判罚口径（正式局与自测局均走 `arena judge`）；正式赛前仍需完成 RULES §10 的 TBD 标定（超时、违规上限等暂用默认值），并补齐选手 bot 运行沙箱（禁网/文件隔离）而非仅靠判罚兜底。
 
 ## 建议顺序
 
-`M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8`。当前 M1–M7 工程能力已落地（M3 判罚参数与 M4 预算等 TBD 仍待标定；M5 不含视频导出）；下一步是 M8 规则冻结、数值标定、选手包打包与首场试跑，并在正式赛前决定是否将裁判台切换到 `arena judge`。
+`M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8`。当前 M1–M7 工程能力已落地（M3 判罚参数与 M4 预算等 TBD 仍待标定；M5 不含视频导出）；下一步是 M8 规则冻结、数值标定、选手包打包与首场试跑，裁判台已切换到 `arena judge`；正式赛前重点是 TBD 标定与进程沙箱。
