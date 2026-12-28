@@ -78,9 +78,12 @@ func runHelper(mode string) {
 			writeOrders(out, emptyOrders())
 		case "invalidframe":
 			if frames == 1 {
-				_, _ = out.WriteString("{\"version\":2}\n")
+				_, _ = out.WriteString("{\"version\":\"bad\"}\n")
 			}
 			writeOrders(out, emptyOrders())
+		case "nullorders":
+			_, _ = out.WriteString("{\"version\":2,\"orders\":null}\n")
+			_ = out.Flush()
 		case "crash":
 			fmt.Fprintln(os.Stderr, "boom from helper")
 			os.Exit(3)
@@ -794,14 +797,38 @@ func TestSanitizeOrdersUnit(t *testing.T) {
 	if frameViol == nil || frameViol.Kind != ViolationInvalidFrame || len(clean.Orders) != 0 {
 		t.Fatalf("版本不符应整帧丢弃：frame=%+v clean=%+v", frameViol, clean)
 	}
-	// nil orders 整帧丢弃
-	clean, frameViol, _ = sanitizeOrders(&protocol.Orders{}, st, protocol.DefaultGrid, 1)
-	if frameViol == nil || len(clean.Orders) != 0 {
-		t.Fatalf("缺少 orders 数组应整帧丢弃：frame=%+v", frameViol)
+	// 与引擎口径一致：nil orders（null / 缺省）按空命令处理，不记违规
+	clean, frameViol, viols = sanitizeOrders(&protocol.Orders{}, st, protocol.DefaultGrid, 1)
+	if frameViol != nil || len(clean.Orders) != 0 || len(viols) != 0 {
+		t.Fatalf("nil orders 应按空命令处理：frame=%+v viols=%+v clean=%+v", frameViol, viols, clean)
 	}
-	// 正常 JSON 往返保证字段稳定
 	raw, _ := json.Marshal(clean)
 	if !strings.Contains(string(raw), `"orders":[]`) {
 		t.Fatalf("空命令序列化应为 orders:[]：%s", raw)
+	}
+}
+
+func TestNullOrdersAreAcceptedWithoutTimeout(t *testing.T) {
+	policy := DefaultPolicy()
+	policy.TurnTimeout = 500 * time.Millisecond
+	policy.Rerun = false
+	rep, rec, err := Run(Config{
+		Scenario: testScenario(),
+		Blue:     helperFactory(t, "nullorders", "null-blue", policy),
+		Red:      helperFactory(t, "echo", "echo-red", policy),
+		MaxTurns: 2,
+		Policy:   policy,
+	})
+	if err != nil {
+		t.Fatalf("Run 失败：%v", err)
+	}
+	if rep.Blue.Violations != 0 || rep.Blue.Timeouts != 0 || rep.Blue.Crashed || rep.Blue.Forfeited {
+		t.Fatalf("orders:null 不应产生违规或超时：%+v", rep.Blue)
+	}
+	if rep.Blue.Responses != 2 || len(rep.Blue.PlanTimesMS) != 2 || rep.Blue.MaxMS >= 500 {
+		t.Fatalf("orders:null 应当回合内立即响应：%+v", rep.Blue)
+	}
+	if len(rec.Turns) != 2 || len(rec.Turns[0].BlueOrders.Orders) != 0 {
+		t.Fatalf("回放应记录空命令：%+v", rec.Turns)
 	}
 }

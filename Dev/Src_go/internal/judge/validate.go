@@ -27,10 +27,7 @@ func sanitizeOrders(payload *protocol.Orders, view *protocol.State, grid protoco
 			}},
 		}, nil
 	}
-	if payload.Orders == nil {
-		return clean, &Violation{Turn: turn, Kind: ViolationInvalidFrame, Detail: "Orders 帧缺少 orders 数组（收到 null / 缺字段 / 非数组）"}, nil
-	}
-
+	// 引擎侧 ValidateOrders 将 nil 切片视为空命令集（如 {"orders":null} 或 {}），这里保持同一口径。
 	for i := range payload.Orders {
 		candidate := make([]protocol.Order, len(clean.Orders)+1)
 		copy(candidate, clean.Orders)

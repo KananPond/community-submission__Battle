@@ -195,20 +195,13 @@ func (p *ProcessBot) Plan(view *protocol.State) (*protocol.Orders, error) {
 
 	line, err := protocol.EncodeLine(view)
 	if err != nil {
-		if p.addViolation(view.Turn, Violation{Turn: view.Turn, Kind: ViolationPlanError, Detail: "编码 State 失败：" + err.Error()}) {
-			return emptyOrders(), nil
-		}
+		p.addViolation(view.Turn, Violation{Turn: view.Turn, Kind: ViolationPlanError, Detail: "编码 State 失败：" + err.Error()})
 		return emptyOrders(), nil
 	}
 
 	start := time.Now()
+	defer func() { p.recordPlanTime(start) }()
 	deadline := start.Add(p.timeout)
-	sent := true
-	defer func() {
-		if sent {
-			p.recordPlanTime(start)
-		}
-	}()
 
 	if err := p.writeState(line, deadline); err != nil {
 		switch {
