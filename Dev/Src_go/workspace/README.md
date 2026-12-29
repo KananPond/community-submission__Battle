@@ -6,6 +6,7 @@
 - `maps/`：**5 张调试图**（已随包提供，含 `json` 地形数据与 `svg` 预览），用于本地开发与自测
 - `bot/main.go`：模板 bot（stdin/stdout JSON）
 - `本地对局.cmd`：Windows 一键编译本地 `arena` 与模板 bot、打 20 回合并生成 `replays/local.html`（需 PATH 中有 Go）
+- `本地对局.sh`：Linux/macOS 同等脚本（LF 行尾、可执行权限；支持 `GO_BIN=/path/to/go` 指定 Go；若 `submission/` 有 `.go` 则优先编译它，构建产物放在 `.local-build/`）
 - `submission/`：交卷目录
 - `replays/`：本地回放输出（已被 gitignore；用 `arena run --record replays/x.json` 生成，再用 `arena replay --in replays/x.json --html replays/x.html --verify` 复核并生成单文件 HTML viewer）
 
@@ -20,11 +21,12 @@ cd Dev/Src_go
 go build -o mybot.exe ./workspace/bot
 go run ./cmd/arena run --bot-blue ./mybot.exe --turns 60
 
-# 交卷前统一准入预检（蓝/红双侧 + 重跑一致性 + 回放复核；退出码 0=通过、3=选手不合格、2=环境/参数故障）
-go run ./cmd/arena preflight --bot ./mybot.exe --map-pool d01,d02,d03 --out admission.json
+# Linux / macOS（脚本带执行权限，任意目录下都可调用）：
+./本地对局.sh
 
-# 带判罚与重跑复核的完整裁判（--result-json 可直接喂 arena rate）
-go run ./cmd/arena judge --bot-blue ./mybot.exe --turns 20 --report judge.json --record replay.json --result-json result.json
+# 交卷前准入预检与完整裁判：
+go run ./cmd/arena preflight --bot ./mybot --map-pool d01 --out admission.json
+go run ./cmd/arena judge --bot-blue ./mybot --turns 20 --report judge.json --record replay.json --result-json result.json
 ```
 
 改 `bot/main.go` 里的 `plan()` 就是改你的指挥逻辑。两个硬要求：

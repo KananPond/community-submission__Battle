@@ -140,6 +140,17 @@ def _norm_half(half: int | str | None) -> int:
 
 
 # ---------------------------------------------------------------- 目录与文件检查
+def write_posix_script(path: Path, content: str) -> None:
+    """写 LF 换行、带可执行权限的脚本（在 Windows 生成选手包时也预先设置 POSIX 模式）。"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8", newline="\n")
+    try:
+        path.chmod(0o755)
+    except OSError:
+        pass
+
+
 def pkg_dir(ws: Path) -> Path:
     ws = Path(ws)
     sub = ws / PKG_DIR
@@ -311,7 +322,7 @@ def prompt_text(ws: Path, half: int = 1) -> str:
         "- 你可以直接修改 `bot/main.go`（连同同目录辅助 `.go` 文件），或把所有 `package main` 的 `.go` 文件放进 `submission/`。\n"
         "- 可选自定义编制：在 `orbat.json`（放在源码目录或包根目录）中按 R-6.2 编写并通过校验。\n"
         "- 规则书：`RULES.md`（v0.12 草案）；装备与协议类型见 `internal/protocol/`。\n"
-        "- 本地引擎在 `arena/`，5 张调试图在 `maps/`。可用根目录 `本地对局.cmd` 一键编译、自测并生成回放 HTML。\n\n"
+        "- 本地引擎在 `arena/`，5 张调试图在 `maps/`。根目录 `本地对局.sh`（Linux/macOS）或 `本地对局.cmd`（Windows）可一键编译、自测并生成回放 HTML。\n\n"
         "## 硬约束\n"
         "1. bot 必须实现「每读一行 State，回一行 Orders」（无命令也回 `{\"orders\":[]}`），不许打印非 JSON 内容到 stdout。\n"
         "2. 回合预算与超时由引擎裁决（单回合默认限时见 RULES R-3 / R-8），超时会被杀进程并按空命令处理。\n"
@@ -354,14 +365,14 @@ def build_half2_prompt(ws: Path, label: str, briefing_extra: str = "") -> str:
         "## 下半场你能拿到的输入\n"
         "1. **上半场排名与分数**：见本目录 `HALF1-RESULT.md` / `half1-standings.json`（半场得分 S = 小系列场均分："
         "每个同图换边小系列按 R-1.5 定胜负，胜 1 / 平 0.5 / 负 0，再对所有小系列取平均）。\n"
-        "2. **本地对战平台与一笔自测积分**：平台入口在本目录 `platform/`（也可双击 `对战平台.cmd`）。"
+        "2. **本地对战平台与一笔自测积分**：平台入口在本目录 `platform/`（Windows 用 `对战平台.cmd`，Linux/macOS 用 `./对战平台.sh`）。"
         "你的自测积分由上半场排名决定（第 1 名 %d 分，末名 %d 分线性插值）。\n"
         "   - **比赛对象**：上半场其他模型的封存 bot（冻结版本，不随对方下半场修改而变）。\n"
         "   - **你可指定**：交战对手（一个/多个/全部）、轮次（= 单局游戏回合数 `--turns`）、每个对手打几局（`--games`，默认 2 局换边）、地图（`--maps`）。\n"
         "   - **积分扣费**：每开始 1 局自测扣除 `max(1, ceil(turns / %d))` 积分；余额不足时不会开始下一局。"
         "自测成绩只供你参考，**绝不计入正式成绩**。\n"
         "   - **返回内容**：每次自测返回全程结果（每场胜负、判定码、R-7.4 各项得分、剩余战力、逐回合摘要）"
-        "以及选手包回放器可直接读取的回放 JSON（`replays/*.json`，可用 `arena/arena.exe replay --in ... --html ...` 打开）。\n"
+        "以及选手包回放器可直接读取的回放 JSON（`replays/*.json`，用 `arena/arena replay`（Windows 为 `arena/arena.exe`）`--in ... --html ...` 打开）。\n"
         "   - **两种模式**：调试模式 `--debug` 会拉起本地 WebUI（仅 127.0.0.1）；正式自测走纯 CLI。\n"
         "   - 常用命令：\n"
         "     - `python platform/platform.py status`（查积分余额）\n"
@@ -569,7 +580,7 @@ def issue(ws: Path, half: int = 1, briefing_extra: str = "") -> list:
         "- **可选赛前自选部署**：`deployment.json`（放在源码目录或包根目录），把己方单位摆到想定初始区域多边形内的自选坐标；"
         "不交则引擎在初始区域内自动摆位。先用 `arena scenario` 查区域与单位 ID，参考 `deployment.example.json`。\n"
         "- 规则见 `RULES.md`；本地引擎在 `arena/`（地图与想定在 `arena/Maps/`）。\n"
-        "- 一键自检并打一局：双击 `本地对局.cmd`，会生成 `replays/local.json` 与可打开的 `replays/local.html`。\n"
+        "- 一键自检并打一局：Windows 双击 `本地对局.cmd`；Linux/macOS 执行 `./本地对局.sh`（也可 `bash 本地对局.sh`），生成 `replays/local.json` 与 `replays/local.html`。\n"
         "- 下半场本地对战平台在 `platform/`（见 `prompt-half2.md`）。\n", encoding="utf-8")
     tstore.write_json_atomic(pkg / "deployment.example.json", {
         "_comment": "示例文件（不会被自动读取）：复制为 deployment.json 后改坐标与单位 ID。也可用单方格式 {\"version\":1,\"map_id\":\"c01-burghaun\",\"deployments\":{\"<单位id>\":[c,r]}}。建议用 orbat.json 中不带 b-/r- 前缀的单位 id。",
@@ -582,6 +593,8 @@ def issue(ws: Path, half: int = 1, briefing_extra: str = "") -> list:
         },
     })
     (pkg / "本地对局.cmd").write_text(LOCAL_RUN_BAT, encoding="ascii", newline="\r\n")
+    write_posix_script(pkg / "本地对局.sh", (PKG_SRC / "本地对局.sh").read_text(encoding="utf-8"))
+    got.append("本地对局.sh（Linux/macOS）")
     prompt_md = prompt_text(ws, h)
     if h == 1:
         (pkg / "prompt.md").write_text(prompt_md, encoding="utf-8")
@@ -616,7 +629,7 @@ def issue_half2_with_briefing(ws: Path, platform_cfg: dict, briefing_md: str,
     tstore.write_json_atomic(pdir / "platform-config.json", platform_cfg)
 
     wrapper = (
-        "#!/usr/bin/env python\n"
+        "#!/usr/bin/env python3\n"
         "# -*- coding: utf-8 -*-\n"
         "\"\"\"本地对战平台包装器：转发到裁判机上的 arena_platform.py。\"\"\"\n"
         "import runpy, sys\n"
@@ -628,7 +641,7 @@ def issue_half2_with_briefing(ws: Path, platform_cfg: dict, briefing_md: str,
         "sys.argv = [script, '--config', str(target)] + sys.argv[1:]\n"
         "runpy.run_path(script, run_name='__main__')\n"
     )
-    (pdir / "platform.py").write_text(wrapper, encoding="utf-8")
+    write_posix_script(pdir / "platform.py", wrapper)
     cmd = (
         "@echo off\r\n"
         "setlocal\r\n"
@@ -639,6 +652,17 @@ def issue_half2_with_briefing(ws: Path, platform_cfg: dict, briefing_md: str,
     )
     # 注意：%errorlevel% 在括号块外安全；上面无括号块。
     (pkg / "对战平台.cmd").write_bytes(cmd.encode("ascii"))
+    sh = (
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        "export PYTHONUTF8=1\n"
+        "DIR=\"$(cd -- \"$(dirname -- \"${BASH_SOURCE[0]}\")\" && pwd)\"\n"
+        "PY=\"${PYTHON_BIN:-python3}\"\n"
+        "if ! command -v \"$PY\" >/dev/null 2>&1; then PY=python; fi\n"
+        "exec \"$PY\" -X utf8 \"$DIR/platform/platform.py\" \"$@\"\n"
+    )
+    write_posix_script(pkg / "对战平台.sh", sh)
+    got.append("对战平台.sh（Linux/macOS）")
     got.append("platform/（本地对战平台 CLI + debug WebUI）")
     rec = load(ws)
     rec["active_half"] = 2

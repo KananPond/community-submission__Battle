@@ -55,9 +55,9 @@ go build ./...
 
 go run ./cmd/arena check                  # 自检：装备目录 + 20 张地图 + 协议往返 + 跑三回合
 go run ./cmd/arena run --turns 60         # 打满 3 阶段（3×20）
-go run ./cmd/arena judge --turns 20 --report judge-report.json --record replay.json --result-json result.json  # 完整裁判 + 可计分结果
-go run ./cmd/arena preflight --bot ./mybot.exe --map-pool d01-demerthin --out admission.json  # 交卷准入预检（退出码 0/3/2）
-go test ./...                             # 全量测试（要求 Go 1.25+，含 65 组 ORBAT JS 对拍与回放重算）
+go run ./cmd/arena judge --turns 20 --report judge-report.json --record replay.json --result-json result.json
+go run ./cmd/arena preflight --bot ./mybot --map-pool d01 --out admission.json  # 交卷准入预检（0=通过 / 3=不合格 / 2=环境异常）
+go test ./...                             # 全量测试（Go 1.25+，含 Linux 进程组与回放重算）
 
 # 自定义编制、基准档位与回放（离线单文件 HTML viewer）
 go run ./cmd/arena run --orbat-blue my-blue.json --blue-level strong --turns 40 --record replay.json
@@ -68,18 +68,25 @@ go run ./cmd/arena run --blue-name botA --red-name botB --turns 40 --result-json
 go run ./cmd/arena rate --in results --out-dir ladder-out
 ```
 
-M7 上下半场赛事（以下命令在**仓库根目录**执行；GUI 可双击 `裁判台/裁判台.bat`）：
+M7 上下半场赛事（以下命令在**仓库根目录**执行）：
+
+- **Linux / macOS 入口**：有图形界面可用 `./裁判台/裁判台.sh`（或 ASCII 别名 `./裁判台/referee-desk.sh`）；无显示器服务器无需 tkinter，直接走下面的无头 CLI。Linux GUI 需 `python3-tk`（Ubuntu/Debian：`sudo apt install python3-tk`）；无显示器的自动化 GUI 检查可用 `xvfb-run -a ./裁判台.sh --selftest`。
+- **Windows 入口**：双击 `裁判台/裁判台.bat`，或 `py -3 -X utf8 裁判台/referee_desk.py ...`。
 
 ```bash
-# Linux / macOS 用 python3；Windows 可等价替换为 py -3
-python3 -X utf8 裁判台/referee_desk.py --init <比赛根>
-python3 -X utf8 裁判台/referee_desk.py --run-half <比赛根> 1 --models firefight@modelA
-python3 -X utf8 裁判台/referee_desk.py --issue-half2 <比赛根>          # 上半场冻结后下发下半场与自测积分
-python3 -X utf8 裁判台/referee_desk.py --verify <比赛根>               # 三保险全量校验
-python3 -m unittest discover -s 裁判台 -p 'test*.py' -v               # M7 单元测试（含进程/账本/Glicko/冻结哈希回归）
-python3 -X utf8 裁判台/test_m7_e2e.py                                 # 真实引擎端到端验收（含 preflight 与崩溃判罚，输出 E2E_OK）
-python3 -m unittest tools/test_atlas_index.py -v                     # 地图索引全量校验与同步测试
+# Linux / macOS 用 ./裁判台/裁判台.sh 或 python3 -X utf8 裁判台/referee_desk.py（下面以脚本为例）
+./裁判台/裁判台.sh --help
+./裁判台/裁判台.sh --init <比赛根>
+./裁判台/裁判台.sh --selfcheck <选手工作区>
+./裁判台/裁判台.sh --run-half <比赛根> 1 --models firefight@modelA
+./裁判台/裁判台.sh --issue-half2 <比赛根>
+./裁判台/裁判台.sh --verify <比赛根>
+python3 -m unittest discover -s 裁判台 -p 'test*.py'
+python3 -m unittest tools/test_atlas_index.py
+python3 -X utf8 裁判台/test_m7_e2e.py   # 含 .sh 直接执行、preflight 与崩溃判罚的真实端到端验收
 ```
+
+**选手包内的 Linux 脚本**：发卷时除了 Windows 的 `.cmd`，还会生成带可执行权限（`0755`）和 LF 行尾的 `本地对局.sh` 与下半场的 `对战平台.sh`，可直接 `./本地对局.sh`、`./对战平台.sh status` 执行，也支持 `bash 脚本.sh`。仓库 [.gitattributes](.gitattributes) 固定 `.sh` 为 LF、`.cmd`/`.bat` 为 CRLF，避免跨平台 clone 后 Bash 语法损坏。
 
 > M7 赛制要点：两个半场都必须**所有已登记选手收卷封存后才能开赛**，但收齐后裁判台可**只勾选某一个模型只比其上半场或下半场切片**（自动复用已冻结对局，与一次全员跑完全等价）；下半场模型拿到上半场排名和按排名分配的自测积分，在本地对战平台自选对手（其他模型的上半场封存 bot）与轮次（单局回合数）自测（纯 CLI 或 `--debug` 本地 WebUI），自测返回全程结果与选手包回放器可读的回放 JSON。总分 = `w1·S下 + w2·(S下−S上)`（默认 0.8 / 0.2）。成绩采用 **SQLite + 原始 JSON + SHA-256** 三保险。详见 [Dev/PLAN.md](Dev/PLAN.md) 的 M7 章节。
 >
@@ -98,7 +105,7 @@ go run ./cmd/arena replay --in replay.json --verify --html replay.html         #
 ### 当前完成度与已知边界
 
 - **已实现（Go 与 JS 双端对齐）**：协议 v2 与 M3 规则草案机制（目标指示、电战、无人机、战机池与制空、多路径胜负，同种子逐字节可复现）；M3 裁判链 `internal/judge` 与 `arena judge`（独立子进程监督、逐条协议校验、超时/崩溃/违规判罚、同种子双跑复核与归责、机器可读报告）并通过测试；M4 ORBAT 校验/编译与混编惩罚、两档基准 bot；M5 自包含回放、SHA-256 防篡改复核与单文件 HTML viewer（按决议不含视频导出）；M6 Glicko-2 天梯（`arena rate`、小系列、S/A/B/C 分档与跨轮续算）；M7 想定胜负与初始区域、`deployment.json` 自选部署及裁判台上下半场与自测平台。
-- **尚未完成 / 未冻结**：比赛规则仍为 **v0.12 草案**（未冻结 v1.0），超时/违规上限与 ORBAT 预算等部分数值暂用 TBD 默认值；M7 裁判台正式局与自测局已统一改走 `arena judge`（判罚 + 重跑复核；`J-VOID` 不入库计分、自测退分），自检入口接入 `arena preflight`；正式规则与选手包尚未迁入 `Battle/`，M8 发布打包与首场试跑尚未执行（发布区现状见 [Battle/README.md](Battle/README.md)）。详见 [Dev/Src_go/README.md](Dev/Src_go/README.md) 与 [Dev/PLAN.md](Dev/PLAN.md)。
+- **尚未完成 / 未冻结**：比赛规则仍为 **v0.12 草案**（未冻结 v1.0），超时/违规上限与 ORBAT 预算等部分数值暂用 TBD 默认值；M7 裁判台正式局与自测局已统一走 `arena judge`（`J-VOID` 不计分、自测退分），自检接入 `arena preflight`；正式规则与选手包尚未迁入 `Battle/`，M8 发布打包与首场试跑尚未执行（发布区现状见 [Battle/README.md](Battle/README.md)）。详见 [Dev/Src_go/README.md](Dev/Src_go/README.md) 与 [Dev/PLAN.md](Dev/PLAN.md)。
 
 ## 文档入口
 

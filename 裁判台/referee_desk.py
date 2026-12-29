@@ -52,6 +52,7 @@ _spec.loader.exec_module(service)
 
 import referee_backend  # noqa: E402
 import tournament_store as tstore  # noqa: E402
+from procutil import popen_group_kwargs  # noqa: E402
 
 ENGINE = service.ENGINE
 DESK_VERSION = "0.7 M7"
@@ -88,25 +89,33 @@ except Exception:  # noqa: BLE001
 
 # ---------------------------------------------------------------- 环境 / 工作区
 def find_go():
-    """确定性地找到 go 可执行文件，返回 (路径, 来源)。"""
-    cands = [
-        (r"C:\Program Files\Go\bin\go.exe", "默认安装路径"),
-        (r"C:\Program Files (x86)\Go\bin\go.exe", "默认安装路径(x86)"),
-        (os.path.expandvars(r"%LOCALAPPDATA%\Programs\Go\bin\go.exe"), "用户安装路径"),
-        (os.path.expandvars(r"%USERPROFILE%\scoop\apps\go\current\bin\go.exe"), "scoop"),
-        (r"/mnt/c/Program Files/Go/bin/go.exe", "WSL 默认安装路径"),
-        ("/usr/local/go/bin/go", "默认安装路径"),
-        ("/usr/bin/go", "系统包"),
-    ]
-    for path, why in cands:
-        try:
-            if path and Path(path).is_file():
-                return path, why
-        except OSError:
-            continue
+    """确定性地找到 go 可执行文件，返回 (路径, 来源)；优先 PATH，兼顾 Linux/macOS 常见安装目录。"""
     hit = shutil.which("go")
     if hit:
         return hit, "PATH"
+    if os.name == "nt":
+        cands = [
+            (r"C:\Program Files\Go\bin\go.exe", "默认安装路径"),
+            (r"C:\Program Files (x86)\Go\bin\go.exe", "默认安装路径(x86)"),
+            (os.path.expandvars(r"%LOCALAPPDATA%\Programs\Go\bin\go.exe"), "用户安装路径"),
+            (os.path.expandvars(r"%USERPROFILE%\scoop\apps\go\current\bin\go.exe"), "scoop"),
+            (r"/mnt/c/Program Files/Go/bin/go.exe", "WSL 默认安装路径"),
+        ]
+    else:
+        home = str(Path.home())
+        cands = [
+            ("/usr/local/go/bin/go", "Go 官方 Linux 安装路径"),
+            (os.path.join(home, "go", "bin", "go"), "用户 GOROOT"),
+            (os.path.join(home, ".local", "bin", "go"), "用户 local bin"),
+            ("/usr/bin/go", "系统包"),
+            ("/opt/homebrew/bin/go", "Homebrew"),
+        ]
+    for path, why in cands:
+        try:
+            if path and Path(path).is_file() and (os.name == "nt" or os.access(path, os.X_OK)):
+                return path, why
+        except OSError:
+            continue
     return None, "未找到"
 
 
@@ -983,7 +992,8 @@ if TK_OK:
             proc = subprocess.Popen(
                 [sys.executable, "-X", "utf8", str(APP_DIR / "arena_platform.py"),
                  "--config", str(cfg_path), "serve", "--debug", "--port", "0"],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                **popen_group_kwargs())
             self.platform_procs.append(proc)
             self._log("调试 WebUI 进程已启动（PID %d），等待端口…\n" % proc.pid, "dim")
 
@@ -1013,7 +1023,7 @@ if TK_OK:
             self.cancel["cancelled"] = True
             proc = self.proc_box.get("proc") or self.proc
             if proc is not None and proc.poll() is None:
-                proc.terminate()
+                referee_backend.kill_proc_tree(proc)
                 self.status.set("已中止")
                 self._log("\n— 已中止 —\n", "err")
 
@@ -1211,12 +1221,13 @@ if TK_OK:
                 return
             if sys.platform == "win32":
                 os.startfile(str(p))  # type: ignore[attr-defined]
-            elif shutil.which("open"):
-                subprocess.Popen(["open", str(p)])
+            elif sys.platform == "darwin" and shutil.which("open"):
+                subprocess.Popen(["open", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             elif shutil.which("xdg-open"):
-                subprocess.Popen(["xdg-open", str(p)])
+                subprocess.Popen(["xdg-open", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 **popen_group_kwargs())
             else:
-                messagebox.showinfo("裁判台", str(p))
+                messagebox.showinfo("裁判台", "未找到 xdg-open。目录路径：\n%s" % p)
 
 
 # ---------------------------------------------------------------- 主入口 / 无头模式
@@ -1284,6 +1295,22 @@ def _cli_run_half(argv) -> int:
 
 def main():
     argv = sys.argv
+    if "-h" in argv or "--help" in argv:
+        print("""火力战裁判台（Linux/macOS/Windows）
+用法：
+  referee_desk.py                         启动图形界面（需要 tkinter 与图形显示）
+  referee_desk.py --help                  显示本帮助（无界面环境可用）
+  referee_desk.py --init <比赛根> [--scope official|test]
+  referee_desk.py --selfcheck <工作区目录>
+  referee_desk.py --run-half <比赛根> <1|2> [--models id1,id2] [--maps N] [--turns T] [--scope test]
+  referee_desk.py --issue-half2 <比赛根> [--models id1,id2]
+  referee_desk.py --verify <比赛根> [--scope official|test]
+  referee_desk.py --scan [比赛根]
+  referee_desk.py --serve-platform <比赛根> --model <模型ID> [--port 端口]
+
+Linux 提示：无 tkinter 时上述无头命令仍可直接使用；GUI 依赖可安装 python3-tk，
+无显示器的自动化测试可用 xvfb-run -a ./裁判台.sh --selftest。""")
+        return 0
     if "--smoke" in argv:
         if TK_OK:
             try:
@@ -1431,12 +1458,21 @@ def main():
         return 0
 
     if not TK_OK:
-        sys.stderr.write("这个 Python 没有 tkinter，无法打开裁判台界面。\n"
-                         "  · Windows 官方安装包自带；或改用带 tk 的 py -3\n"
-                         "  · 也可以使用无头入口：--selfcheck / --init / --run-half / --issue-half2 / --verify / --scan\n")
+        extra = "  · Linux 可安装系统包 python3-tk（Ubuntu/Debian）或 tkinter（发行版对应包）\n" if sys.platform.startswith("linux") else ""
+        sys.stderr.write("这个 Python 没有 tkinter，无法打开裁判台界面。\n" + extra +
+                         "  · 无头入口无需 tkinter：--init / --selfcheck / --run-half / --issue-half2 / --verify / --scan / --help\n")
         return 2
-    app = RefereeDesk()
-    app.mainloop()
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        sys.stderr.write("未检测到 DISPLAY，Linux 图形界面无法连接 X server。\n"
+                         "  · 服务器/SSH 无头使用请直接加 --init / --selfcheck / --run-half / --verify 等参数\n"
+                         "  · 自动化 GUI 检查可使用：xvfb-run -a ./裁判台.sh --selftest\n")
+        return 2
+    try:
+        app = RefereeDesk()
+        app.mainloop()
+    except Exception as e:  # noqa: BLE001
+        sys.stderr.write("裁判台界面启动失败：%s\n（无界面环境请加 --help 查看无头命令）\n" % e)
+        return 2
     return 0
 
 

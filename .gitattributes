@@ -1,0 +1,10 @@
+# Cross-platform line endings: Bash scripts must stay LF even on Windows checkout.
+*.sh   text eol=lf
+*.py   text eol=lf
+*.go   text eol=lf
+*.js   text eol=lf
+*.json text eol=lf
+
+# Windows batch scripts require CRLF for cmd.exe label/goto offsets.
+*.cmd  text eol=crlf
+*.bat  text eol=crlf

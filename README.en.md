@@ -56,25 +56,31 @@ go build ./...
 go run ./cmd/arena check                  # self-check: catalog + 20 maps + protocol round-trip + 3 turns
 go run ./cmd/arena run --turns 60         # play all 3 stages (3×20)
 go run ./cmd/arena judge --turns 20 --report judge-report.json --record replay.json --result-json result.json
-go run ./cmd/arena preflight --bot ./mybot.exe --map-pool d01-demerthin --out admission.json  # admission (exit 0/3/2)
-go test ./...                             # all Go tests (Go 1.25+, ORBAT parity & replay verification)
+go run ./cmd/arena preflight --bot ./mybot --map-pool d01 --out admission.json  # admission preflight (0/3/2)
+go test ./...                             # all Go tests (Go 1.25+, incl. Linux process-group tests)
 go run ./cmd/arena run --turns 40 --record replay.json
 go run ./cmd/arena replay --in replay.json --html replay.html --verify
 go run ./cmd/arena run --blue-name botA --red-name botB --turns 40 --result-json results/r1.json
 go run ./cmd/arena rate --in results --out-dir ladder-out
 ```
 
-M7 tournament and scenarios (run from the **repo root**; GUI via `裁判台/裁判台.bat`):
+M7 tournament and scenarios (run from the **repo root**):
+
+- **Linux / macOS**: `./裁判台/裁判台.sh` or `./裁判台/referee-desk.sh` (GUI; requires `python3-tk`), or headless CLI without tkinter on servers without `DISPLAY`. `./裁判台.sh --help` lists all headless flags.
+- **Windows**: `裁判台/裁判台.bat` or `py -3 -X utf8 裁判台/referee_desk.py ...`.
 
 ```bash
-# Use python3 on Linux/macOS, or py -3 on Windows
-python3 -X utf8 裁判台/referee_desk.py --init <contest-root>
-python3 -X utf8 裁判台/referee_desk.py --run-half <contest-root> 1 --models firefight@modelA
-python3 -X utf8 裁判台/referee_desk.py --issue-half2 <contest-root>
-python3 -X utf8 裁判台/referee_desk.py --verify <contest-root>
+./裁判台/referee-desk.sh --init <contest-root>
+./裁判台/referee-desk.sh --selfcheck <workspace>
+./裁判台/referee-desk.sh --run-half <contest-root> 1 --models firefight@modelA
+./裁判台/referee-desk.sh --issue-half2 <contest-root>
+./裁判台/referee-desk.sh --verify <contest-root>
 python3 -m unittest discover -s 裁判台 -p 'test*.py'
+python3 -m unittest tools/test_atlas_index.py
 python3 -X utf8 裁判台/test_m7_e2e.py
 ```
+
+Issued packages include executable LF-terminated `本地对局.sh` and `对战平台.sh` alongside Windows `.cmd` files. `.gitattributes` enforces LF for `.sh` and CRLF for `.cmd`/`.bat` across platforms.
 
 - **Two-half format**: every registered contestant must submit & freeze before a half can start. Once started, referees may run a **single-model half slice** (already-frozen games are reused with identical scores to a full run). Half 2 gives models their half-1 ranking and rank-allocated self-test points (default 2400 down to 1200) to run extra matches against other models' frozen half-1 bots via pure CLI or `--debug` local WebUI (bound strictly to `127.0.0.1`). Final score = `w1·S_half2 + w2·(S_half2 − S_half1)` (default 0.8 / 0.2), stored with SQLite + raw JSON + SHA-256 triple-redundant verification.
 - **Scenarios & `deployment.json`**: all 20 maps carry a Cold War scenario in one of four modes (contested / attack-defense / counterattack / breakthrough-block) with drawn initial-zone polygons and fixed objectives. Models may submit a `deployment.json` mapping unit IDs to `[col,row]` inside their initial zone (stack limit 3 per side per hex); unlisted units are auto-placed deterministically.
@@ -91,7 +97,7 @@ go run ./cmd/arena replay --in replay.json --verify --html replay.html         #
 
 ### Current completeness & known boundaries
 
-The M3 draft mechanics are up: protocol v2, target indication, EW, UAVs, fighter pool with air-control checks, and multi-path victory; the same seed reproduces byte-for-byte. The M3 judge chain (`internal/judge` + `arena judge`: supervised subprocesses, per-order protocol validation, timeout/crash/violation adjudication, same-seed rerun verification with attribution, machine-readable report) is implemented and tested; `orbat`, `replay` and `rating` (`arena rate`, SVG/HTML ladder charts, `ratings.json` state carry-over) are implemented in Go, as are the M7 scenario and tournament/self-test tooling. Rules are still v0.12 draft (timeout/violation caps and ORBAT budget etc. still use TBD defaults), the M7 referee desk now orchestrates official and self-test games through `arena judge` (J-VOID games are not scored and self-test points are refunded) and uses `arena preflight` for admission self-checks, and formal rules / contestant package are not yet migrated into `Battle/` (M8 packaging and first trial run not started; see [Battle/README.md](Battle/README.md)). See [Dev/Src_go/README.md](Dev/Src_go/README.md) and [Dev/PLAN.md](Dev/PLAN.md).
+The M3 draft mechanics are up: protocol v2, target indication, EW, UAVs, fighter pool with air-control checks, and multi-path victory; the same seed reproduces byte-for-byte. The M3 judge chain (`internal/judge` + `arena judge`: supervised subprocesses, per-order protocol validation, timeout/crash/violation adjudication, same-seed rerun verification with attribution, machine-readable report) is implemented and tested; `orbat`, `replay` and `rating` (`arena rate`, SVG/HTML ladder charts, `ratings.json` state carry-over) are implemented in Go, as are the M7 scenario and tournament/self-test tooling. Rules are still v0.12 draft (timeout/violation caps and ORBAT budget etc. still use TBD defaults), the M7 referee desk runs official and self-test games via `arena judge` and admission self-checks via `arena preflight`, and formal rules / contestant package are not yet migrated into `Battle/` (M8 packaging and first trial run not started; see [Battle/README.md](Battle/README.md)). See [Dev/Src_go/README.md](Dev/Src_go/README.md) and [Dev/PLAN.md](Dev/PLAN.md).
 
 ## Documents
 

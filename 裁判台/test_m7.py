@@ -620,6 +620,36 @@ class EngineeringHardeningTests(unittest.TestCase):
             out2 = judge_runner.parse_judge_outputs(spec, jp, 0, "", str(td / "l.log"))
             self.assertFalse(out2["ok"])
 
+    def test_posix_scripts_lf_mode_and_headless_help(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td) / "带空格 选手@A"
+            ws.mkdir()
+            service.issue(ws, 1)
+            sh = ws / "workspace" / "本地对局.sh"
+            self.assertTrue(sh.is_file())
+            self.assertNotIn(b"\r", sh.read_bytes(), ".sh 不得含 CR")
+            if os.name != "nt":
+                self.assertTrue(os.access(sh, os.X_OK), ".sh 必须带可执行位")
+            f = service.freeze(ws, 1)
+            cfg = {"platform_script": str(APP_DIR / "arena_platform.py")}
+            service.issue_half2_with_briefing(ws, cfg, "briefing", {})
+            psh = ws / "workspace" / "对战平台.sh"
+            self.assertTrue(psh.is_file() and b"\r" not in psh.read_bytes())
+            if os.name != "nt":
+                self.assertTrue(os.access(psh, os.X_OK))
+            self.assertTrue((ws / "workspace" / "本地对局.cmd").is_file())
+
+        import io
+        from contextlib import redirect_stdout, redirect_stderr
+        with mock.patch.object(sys, "argv", ["referee_desk.py", "--help"]), redirect_stdout(io.StringIO()):
+            self.assertEqual(desk.main(), 0)
+        with mock.patch.object(sys, "argv", ["referee_desk.py"]), mock.patch.object(desk, "TK_OK", False), redirect_stderr(io.StringIO()):
+            self.assertEqual(desk.main(), 2)
+        with mock.patch.object(sys, "argv", ["referee_desk.py"]), \
+                mock.patch.object(desk, "TK_OK", True), mock.patch.object(sys, "platform", "linux"), \
+                mock.patch.dict(os.environ, {"DISPLAY": ""}), redirect_stderr(io.StringIO()):
+            self.assertEqual(desk.main(), 2)
+
     @unittest.skipIf(sys.platform.startswith("win"), "POSIX 进程组语义")
     def test_kill_process_tree_does_not_touch_caller_group(self):
         import subprocess
@@ -636,6 +666,15 @@ class EngineeringHardeningTests(unittest.TestCase):
         # 子进程已不处于运行状态（已退出或短暂僵尸待回收）
         st = subprocess.run(["ps", "-o", "stat=", "-p", str(child_pid)], capture_output=True, text=True).stdout.strip()
         self.assertTrue(not st or st.startswith("Z"), f"孙进程仍在运行：{st}")
+        # Linux 下优先从 /proc 读取（不依赖 ps）也能识别当前进程的父子关系
+        from procutil import _descendants
+        me = os.getpid()
+        p = subprocess.Popen(["sleep", "30"])
+        try:
+            self.assertIn(p.pid, _descendants(me))
+        finally:
+            p.kill()
+            p.wait(timeout=5)
 
 
 if __name__ == "__main__":

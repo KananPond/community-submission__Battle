@@ -18,9 +18,27 @@ def popen_group_kwargs() -> dict:
     return {"start_new_session": True}
 
 
-def _descendants(root_pid: int) -> list[int]:
-    """返回 root_pid 的后代（不依赖 PGID，兼容子进程另起进程组的情况）。"""
+def _ppid_rows() -> list[tuple[int, int]]:
+    """优先读 Linux /proc（精简容器无 procps/ps 时仍可用），失败回退 ps。"""
     rows: list[tuple[int, int]] = []
+    proc_dir = Path("/proc")
+    if proc_dir.is_dir():
+        try:
+            for entry in proc_dir.iterdir():
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    text = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+                    rparen = text.rfind(")")
+                    if rparen > 0:
+                        fields = text[rparen + 2:].split()
+                        rows.append((int(entry.name), int(fields[1])))
+                except (OSError, ValueError, IndexError):
+                    continue
+            if rows:
+                return rows
+        except OSError:
+            pass
     try:
         out = subprocess.run(["ps", "-eo", "pid=,ppid="], capture_output=True, text=True, timeout=3).stdout
         for line in out.splitlines():
@@ -28,7 +46,12 @@ def _descendants(root_pid: int) -> list[int]:
             if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
                 rows.append((int(parts[0]), int(parts[1])))
     except Exception:  # noqa: BLE001
-        return []
+        pass
+    return rows
+
+
+def _descendants(root_pid: int) -> list[int]:
+    rows = _ppid_rows()
     children: dict[int, list[int]] = {}
     for pid, ppid in rows:
         children.setdefault(ppid, []).append(pid)
@@ -40,7 +63,7 @@ def _descendants(root_pid: int) -> list[int]:
             continue
         found.append(pid)
         stack.extend(children.get(pid, []))
-    found.reverse()  # 先杀孙进程，再杀子进程
+    found.reverse()
     return found
 
 
@@ -105,8 +128,7 @@ def run_process_tree(argv: list[str], timeout: float, cwd: str | None = None,
             proc.wait(timeout=5)
         logf.flush()
         logf.seek(0)
-        data = logf.read()
-        text = data.decode("utf-8", errors="replace")
+        text = logf.read().decode("utf-8", errors="replace")
         return int(proc.returncode), timed_out, cancelled, text[-4000:]
     finally:
         if proc_box is not None:

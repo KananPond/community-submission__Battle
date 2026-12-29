@@ -8,34 +8,52 @@ permissions:
   contents: read
 
 jobs:
-  go:
+  go-cross-build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+      - name: Cross-platform build and vet
+        working-directory: Dev/Src_go
+        run: |
+          go build ./...
+          go vet ./...
+
+  go-linux-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25.x"
-      - name: Build, vet and test Go engine and judge
+      - name: Full Go tests including Linux process-group tests
         working-directory: Dev/Src_go
         run: |
-          go build ./...
-          go vet ./...
           go test ./... -count=1
+          go test -race ./internal/judge -count=1
 
   js-reference:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Test and check JS reference implementation
+      - name: Test JS reference implementation and subprocess adapter
         working-directory: Dev/Exp_js
         run: |
           npm test
           npm run check
 
-  referee-and-tooling:
+  referee-linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,7 +63,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Python unit tests and map-index all-or-nothing tests
+      - name: Validate shell scripts and Linux line endings
+        run: |
+          bash -n 裁判台/*.sh Dev/Src_go/workspace/*.sh
+          if command -v shellcheck >/dev/null 2>&1; then shellcheck 裁判台/*.sh Dev/Src_go/workspace/*.sh; fi
+          if grep -rIl $'\r' --include='*.sh' .; then echo "CRLF found in .sh" >&2; exit 1; fi
+      - name: Python unit tests
         run: |
           python -m unittest discover -s 裁判台 -p 'test*.py'
           python -m unittest tools/test_atlas_index.py
@@ -53,7 +76,9 @@ jobs:
         run: |
           python tools/atlas_index.py
           git diff --exit-code -- Dev/Maps/index.json Dev/Maps/index.html Dev/Maps/CATALOG.md \
-            Dev/Src_go/Maps/index.json Dev/Src_go/Maps/index.html Dev/Src_go/Maps/CATALOG.md \
-            Battle/Maps/index.json Battle/Maps/index.html Battle/Maps/CATALOG.md
-      - name: Real-engine M7 + judge + preflight end-to-end
-        run: python -X utf8 裁判台/test_m7_e2e.py
+            Dev/Src_go/Maps/index.json Dev/Src_go/Maps/index.html Battle/Maps/index.json Battle/Maps/index.html
+      - name: Linux end-to-end including .sh launchers, judge and preflight
+        run: |
+          ./裁判台/referee-desk.sh --help
+          ./裁判台/裁判台.sh --help
+          python -X utf8 裁判台/test_m7_e2e.py

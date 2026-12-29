@@ -60,8 +60,9 @@ def find_go_exe(preferred: str | None = None) -> str:
     if hit:
         return hit
     for cand in (r"C:\Program Files\Go\bin\go.exe",
-                 os.path.expandvars(r"%LOCALAPPDATA%\Programs\Go\bin\go.exe"), "/usr/local/go/bin/go"):
-        if Path(cand).is_file():
+                 os.path.expandvars(r"%LOCALAPPDATA%\Programs\Go\bin\go.exe"),
+                 "/usr/local/go/bin/go", str(Path.home() / ".local" / "bin" / "go")):
+        if Path(cand).is_file() and (os.name == "nt" or os.access(cand, os.X_OK)):
             return cand
     raise PlatformError("GO_NOT_FOUND", "找不到 go 编译器，请配置 PATH 或在配置里指定 go_exe。")
 

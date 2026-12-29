@@ -145,9 +145,16 @@ def main() -> int:
         plat_cmd_file = wss[ids[0]] / "workspace" / "对战平台.cmd"
         assert plat_cmd_file.is_file()
         wrapper = wss[ids[0]] / "workspace" / "platform" / "platform.py"
+        if __import__("os").name != "nt":
+            platform_sh = wss[ids[0]] / "workspace" / "对战平台.sh"
+            assert platform_sh.is_file() and b"\r" not in platform_sh.read_bytes()
+            import os as _os
+            assert _os.access(platform_sh, _os.X_OK), "对战平台.sh 缺少可执行权限"
+            platform_cmd = [str(platform_sh)]
+        else:
+            platform_cmd = [sys.executable, "-X", "utf8", str(wrapper)]
         p_self = subprocess.run(
-            [sys.executable, "-X", "utf8", str(wrapper), "match",
-             "--opponent", ids[1], "--turns", "4", "--games", "2", "--map", "d01-demerthin", "--html"],
+            platform_cmd + ["match", "--opponent", ids[1], "--turns", "4", "--games", "2", "--map", "d01-demerthin", "--html"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
         assert p_self.returncode == 0, "自测 CLI 失败：\n" + p_self.stdout[-1000:] + "\n" + p_self.stderr[-1500:]
         report = json.loads(p_self.stdout)  # stdout 必须是单个合法 JSON
@@ -232,6 +239,35 @@ def main() -> int:
         vleg = backend.run_official_leg(spec2, dict(ctx, log_path=str(Path(td) / "void.log")))
         assert vleg.get("void") and not Path(spec2["result_json"]).exists(), vleg
         print("  preflight ADMIT/REJECT、崩溃判负 J-FORFEIT 与双方崩溃 J-VOID 全部符合预期")
+
+        if __import__("os").name != "nt":
+            print("== 11. Linux/macOS .sh 启动器直接执行与无头 CLI 路径测试 ==")
+            import os as _os
+            local_sh = wss[ids[0]] / "workspace" / "本地对局.sh"
+            assert local_sh.is_file() and b"\r" not in local_sh.read_bytes()
+            assert _os.access(local_sh, _os.X_OK)
+            # 故意从选手包之外的 cwd 调用，验证路径解析与中文/空格稳健性
+            p_local = subprocess.run([str(local_sh)], cwd=td, capture_output=True, text=True, timeout=300)
+            assert p_local.returncode == 0, p_local.stdout[-1200:] + p_local.stderr[-1200:]
+            pkg = wss[ids[0]] / "workspace"
+            assert (pkg / "replays" / "local.json").stat().st_size > 1000
+            assert (pkg / "replays" / "local.html").stat().st_size > 10000
+            print("  ./本地对局.sh 直接执行成功并生成已验证回放 HTML")
+
+            desk_sh = APP_DIR / "裁判台.sh"
+            alias_sh = APP_DIR / "referee-desk.sh"
+            env = dict(_os.environ, DISPLAY="")
+            for sh in (desk_sh, alias_sh):
+                ph = subprocess.run([str(sh), "--help"], cwd=td, env=env, capture_output=True, text=True, timeout=30)
+                assert ph.returncode == 0 and "--selfcheck" in ph.stdout, ph.stdout + ph.stderr
+                pn = subprocess.run([str(sh)], cwd=td, env=env, capture_output=True, text=True, timeout=30)
+                assert pn.returncode == 2 and "Traceback" not in pn.stderr, pn.stdout + pn.stderr
+            spaced_root = Path(td) / "linux 测试 根目录"
+            pi = subprocess.run([str(desk_sh), "--init", str(spaced_root), "--scope", "test"],
+                                cwd=td, env=env, capture_output=True, text=True, timeout=60)
+            assert pi.returncode == 0, pi.stdout + pi.stderr
+            assert (spaced_root / "tests" / "test-results" / "tournament.sqlite3").is_file()
+            print("  裁判台.sh / referee-desk.sh 无头帮助、无 DISPLAY 提示与中文空格路径全部通过")
 
     print("\nE2E_OK：M7 全链路真实引擎验收通过")
     return 0

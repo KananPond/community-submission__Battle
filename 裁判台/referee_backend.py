@@ -750,7 +750,7 @@ def issue_half2_package(ws: Path, record_base: Path, scope: str = "official",
     lines += [
         "\n## 你的上半场对局回放（供复盘）",
         "下面是你在上半场参与的对局回放 JSON 路径（完整列表见 `half1-my-matches.json`）。",
-        "用 `arena/arena.exe replay --in <路径> --html out.html --verify` 生成浏览器回放器逐帧查看：\n",
+        "用 `arena/arena replay`（Windows 为 `arena\\arena.exe`）`--in <路径> --html out.html --verify` 生成浏览器回放器逐帧查看：\n",
     ]
     for m in my_matches[:20]:
         lines.append("- %s  %s vs %s → %s：%s" % (m["map_id"], m["blue"], m["red"], m["winner"], m.get("replay")))
